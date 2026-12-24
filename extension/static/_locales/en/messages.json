@@ -395,5 +395,49 @@
   },
   "quality": {
     "message": "Quality"
+  },
+  "commandDownloadVideo": {
+    "message": "Download the video that is playing"
+  },
+  "alreadySent": {
+    "message": "You already sent this video to Prism on $value1$.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "queued": {
+    "message": "Waiting in line"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "browserDownloads": {
+    "message": "Browser downloads"
+  },
+  "keepBrowserOpen": {
+    "message": "Keep the browser open until they finish."
+  },
+  "preferredQuality": {
+    "message": "Quality for one click"
+  },
+  "preferredQualityHint": {
+    "message": "One click on the video button takes this quality, or the next lower one, when the video offers a choice."
+  },
+  "qualityPlaying": {
+    "message": "The quality that is playing"
+  },
+  "remembered": {
+    "message": "Remembered sites and videos"
+  },
+  "rememberedHint": {
+    "message": "Prism remembers which sites need Browser assist and which videos you already sent. The list stays in this browser."
+  },
+  "forget": {
+    "message": "Forget"
+  },
+  "forgotten": {
+    "message": "Forgotten"
   }
 }

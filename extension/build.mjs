@@ -2,7 +2,7 @@
 //   node build.mjs           production (minified)
 //   node build.mjs --dev     unminified + inline source maps
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -14,6 +14,12 @@ const PUBLIC_KEY = readFileSync(join(root, 'keys', 'public-key.txt'), 'utf8').tr
 
 export const CHROME_EXTENSION_ID = 'mmcdeiglkbfbicdjboocmhehodogilfl';
 export const GECKO_ID = 'prism@prismdl.site';
+
+// Sites whose translated watch pages keep the original title in their address: a list of your own,
+// from PRISM_PERMALINK_TITLE_SITES (comma-separated) or the untracked local-sites.json.
+const localSites = join(root, 'local-sites.json');
+const permalinkTitleSites = process.env.PRISM_PERMALINK_TITLE_SITES?.split(',') ??
+  (existsSync(localSites) ? JSON.parse(readFileSync(localSites, 'utf8')).permalinkTitles : []);
 
 const icons = { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png', 48: 'icons/icon-48.png', 128: 'icons/icon-128.png' };
 const common = {
@@ -27,6 +33,7 @@ const common = {
   action: { default_popup: 'popup.html', default_title: 'Prism', default_icon: { 16: icons[16], 32: icons[32] } },
   options_ui: { page: 'options.html', open_in_tab: true },
   host_permissions: ['<all_urls>'],
+  commands: { 'download-video': { suggested_key: { default: 'Alt+Shift+D' }, description: '__MSG_commandDownloadVideo__' } },
   content_scripts: [{ matches: ['<all_urls>'], js: ['content.js'], run_at: 'document_start', all_frames: true }],
 };
 const basePermissions = ['downloads', 'nativeMessaging', 'cookies', 'storage', 'contextMenus', 'scripting', 'webRequest', 'webNavigation', 'alarms'];
@@ -145,7 +152,7 @@ for (const target of ['chromium', 'firefox']) {
     minify: !dev,
     sourcemap: dev ? 'inline' : false,
     legalComments: 'none',
-    define: { __TARGET__: JSON.stringify(target) },
+    define: { __TARGET__: JSON.stringify(target), PERMALINK_TITLE_SITES: JSON.stringify(permalinkTitleSites) },
     logLevel: 'warning',
     charset: 'utf8',
   });

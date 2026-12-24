@@ -1,3 +1,5 @@
+import { namedVideo, opaqueVideoName } from '../shared/titles';
+import { tabVideoTitle } from './page-title';
 import { t } from '../shared/i18n';
 /**
  * Download capture.
@@ -89,13 +91,20 @@ export async function maybeHandOff({ candidate, req, incognito, onAsk }: HandOff
   ]);
   const headers: Record<string, string> = {};
   if (req?.origin) headers.Origin = req.origin;
+  let filename = candidate.filename;
+  if (filename && opaqueVideoName(filename) && req && req.tabId >= 0 && /\.(mp4|webm|mov|m4v|avi|mkv|ts)$/i.test(filename)) {
+    const tab = await tabInfo(req.tabId);
+    if (tab?.url && tab.url === candidate.pageUrl && !!tab.incognito === incognito) {
+      filename = namedVideo(filename, await tabVideoTitle(tab));
+    }
+  }
   const msg: DownloadRequest = {
     type: 'download',
     url,
     ...(finalUrl ? { finalUrl } : {}),
     ...(req?.referer || candidate.referrer ? { referrer: req?.referer || candidate.referrer } : {}),
     ...(candidate.pageUrl ? { pageUrl: candidate.pageUrl } : {}),
-    ...(candidate.filename ? { filename: candidate.filename } : {}),
+    ...(filename ? { filename } : {}),
     ...(candidate.fileSize && candidate.fileSize > 0 ? { fileSize: candidate.fileSize } : {}),
     ...(candidate.mime ? { mime: candidate.mime } : {}),
     method: 'GET',

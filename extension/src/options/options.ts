@@ -2,6 +2,7 @@ import { initLanguage, localizeDocument, onLanguageChange, t } from '../shared/i
 import { api, sendInternal } from '../shared/api';
 import { MOVABLE_KEY, POSITIONS_KEY, type SavedSpots, normalizeSpots, withoutSites } from '../shared/button-position';
 import { prismMark } from '../shared/icons';
+import { QUALITY_KEY, normalizeQuality } from '../shared/quality';
 import type { CaptureSettings } from '../shared/protocol';
 import { DEFAULT_SETTINGS, STATE_KEY, type StoredState, normalizeState } from '../shared/settings';
 
@@ -155,4 +156,18 @@ void initLanguage().then(() => {
   localizeDocument();
   void loadMovable();
   return load();
+});
+
+// ---- video button: quality for one click, what the extension remembers -------------------
+
+const quality = $<HTMLSelectElement>('preferredQuality');
+void api.storage.local.get(QUALITY_KEY).then((r) => {
+  quality.value = String(normalizeQuality(r[QUALITY_KEY]));
+});
+quality.addEventListener('change', () => void api.storage.local.set({ [QUALITY_KEY]: normalizeQuality(quality.value) }));
+
+$('forget').addEventListener('click', async () => {
+  const button = $<HTMLButtonElement>('forget');
+  const r = await sendInternal<{ ok: boolean }>({ kind: 'forgetMemory' });
+  button.textContent = r?.ok ? t('forgotten') : t('somethingWentWrong');
 });

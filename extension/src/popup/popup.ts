@@ -1,8 +1,8 @@
 import { initLanguage, onLanguageChange, setDocumentLanguage, t } from '../shared/i18n';
 import { api, sendInternal } from '../shared/api';
 import { icons, prismMark } from '../shared/icons';
-import { type MediaItem, type StreamFamily, groupStreams, humanSize, variantLabel } from '../shared/media';
-import type { ActionResult, ConnectionInfo, PopupState } from '../shared/messages';
+import { displayMediaName, type MediaItem, type StreamFamily, groupStreams, humanSize, variantLabel } from '../shared/media';
+import type { ActionResult, AssistJob, ConnectionInfo, PopupState } from '../shared/messages';
 import type { BatchKind } from '../shared/protocol';
 
 setDocumentLanguage();
@@ -83,9 +83,37 @@ function mediaRow(g: StreamFamily): string {
       : '';
   return `<div class="media" data-key="${esc(m.key)}">
     <span class="kind">${kindIcon(m)}</span>
-    <span class="tx"><span class="name" title="${esc(m.url)}">${esc(m.name)}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
+    <span class="tx"><span class="name" title="${esc(m.url)}">${esc(displayMediaName(m, state?.mediaTitle))}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
+    <span class="media-actions">
     <button class="btn" data-act="media" data-key="${esc(m.key)}">${icons.download(14)}${t('download')}</button>
+    ${state?.assistKeys?.includes(m.key) ? `<button class="btn ghost" data-act="assist" data-key="${esc(m.key)}" title="Start in Prism and keep the browser open">Browser assist</button>` : ''}
+    </span>
   </div>`;
+}
+
+/** Downloads the browser fetches for Prism, one after another. */
+function assistSection(jobs: AssistJob[]): string {
+  if (!jobs.length) return '';
+  const row = (j: AssistJob) => {
+    const part = j.size ? Math.min(100, Math.floor((j.received / j.size) * 100)) : undefined;
+    const meta = j.state === 'waiting' ? t('queued') : j.state === 'failed' ? (j.error ?? t('failed')) :
+      [part === undefined ? '' : `${part}%`, [humanSize(j.received), humanSize(j.size)].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') || t('sending');
+    return `<div class="media job ${j.state}">
+      <span class="tx"><span class="name" title="${esc(j.title)}">${esc(j.title)}</span><span class="meta" title="${esc(meta)}">${esc(meta)}</span>${
+        j.state === 'running' ? `<progress max="100"${part === undefined ? '' : ` value="${part}"`}></progress>` : ''}</span>
+      <span class="media-actions">${j.state === 'failed' ? `<button class="btn" data-act="job-retry" data-id="${j.id}">${t('retry')}</button>` : ''}
+      <button class="btn ghost" data-act="job-cancel" data-id="${j.id}">${j.state === 'failed' ? t('clearMedia') : t('cancel')}</button></span>
+    </div>`;
+  };
+  return `<h2>${t('browserDownloads')} <span class="count">${jobs.length}</span></h2><p class="muted small hint">${t('keepBrowserOpen')}</p><div class="list">${jobs.map(row).join('')}</div>`;
+}
+
+function renderJobs(): void {
+  const section = document.getElementById('assist-section');
+  if (!section) return;
+  const jobs = state?.assistJobs ?? [];
+  section.hidden = !jobs.length;
+  section.innerHTML = assistSection(jobs);
 }
 
 function mediaSection(media: MediaItem[]): string {
@@ -117,6 +145,7 @@ function render(): void {
         st.settings.captureEnabled ? '' : 'disabled'
       } aria-label="${t('captureDownloads')}"><span></span></label>
     </section>
+    <section class="section glass" id="assist-section" hidden></section>
     <section class="section glass" id="media-section">${mediaSection(media)}</section>
     <section class="grab">
       <button class="btn" data-act="collect" data-mode="links">${icons.link(18)}${t('allLinks')}</button>
@@ -128,6 +157,7 @@ function render(): void {
       <span class="spacer"></span>
       <button class="btn ghost icon" data-act="options" title="${t('options')}" aria-label="${t('options')}">${icons.gear(16)}</button>
     </footer>`;
+  renderJobs();
 }
 
 async function load(): Promise<void> {
@@ -155,6 +185,8 @@ function follow(): void {
     const s = await sendInternal<PopupState>({ kind: 'popupState', tabId });
     if (!s || !state) return;
     state.media = s.media;
+    state.assistKeys = s.assistKeys;
+    state.mediaTitle = s.mediaTitle;
     renderMedia();
   }, 700);
 }
@@ -179,9 +211,14 @@ async function act(el: HTMLElement): Promise<void> {
   try {
     let r: ActionResult | undefined;
     switch (a) {
+      case 'assist':
       case 'media':
-        r = await sendInternal<ActionResult>({ kind: 'downloadMedia', tabId, key: el.dataset.key! });
-        if (r?.ok) toast(t('sentToPrism'));
+        r = await sendInternal<ActionResult>({ kind: 'downloadMedia', tabId, key: el.dataset.key!, browserAssist: a === 'assist' });
+        if (r?.ok) toast(r.queued ? t('queued') : t('sentToPrism'));
+        break;
+      case 'job-cancel':
+      case 'job-retry':
+        r = await sendInternal<ActionResult>({ kind: a === 'job-retry' ? 'assistRetry' : 'assistCancel', id: el.dataset.id! });
         break;
       case 'clear':
         r = await sendInternal<ActionResult>({ kind: 'clearMedia', tabId });
@@ -234,7 +271,11 @@ app.addEventListener('change', async (e) => {
   }
 });
 
-api.runtime.onMessage.addListener((msg: { kind?: string; tabId?: number }) => {
+api.runtime.onMessage.addListener((msg: { kind?: string; tabId?: number; jobs?: AssistJob[] }) => {
+  if (msg?.kind === 'assistChanged' && state) {
+    state.assistJobs = msg.jobs ?? [];
+    renderJobs();
+  }
   if (msg?.kind === 'mediaChanged' && msg.tabId === tabId) follow();
   return false;
 });

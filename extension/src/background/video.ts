@@ -1,3 +1,8 @@
+import { tabVideoTitle } from './page-title';
+import { eligible } from './assist';
+import { enqueueAssist } from './assist-queue';
+import { type SentRef } from '../shared/messages';
+import { rememberRoute, rememberSent, routeFor } from './memory';
 import { t } from '../shared/i18n';
 /** Floating video button + popup media actions. */
 import type { NativeError } from '../shared/correlator';
@@ -6,10 +11,13 @@ import type { VideoOption, VideoOptionsResult } from '../shared/messages';
 import type { VideoRequest, VideoStream } from '../shared/protocol';
 import { isExcluded, isVideoSite, locksAccount } from '../shared/rules';
 import { variantOptions } from '../shared/variants';
-import { bestTitle } from '../shared/titles';
+import { permalinkTitle, videoTitle } from '../shared/titles';
 import { actionTimeout, cookieHeaderFor, tabInfo, userAgent } from './context';
 import { native } from './native';
+import { playerEndpoint, playingMedia } from './player';
 import { getTabMedia } from './sniffer';
+import { api } from '../shared/api';
+import { QUALITY_KEY, normalizeQuality, preferredOption } from '../shared/quality';
 import { getState } from './state';
 
 export function streamOf(m: MediaItem): VideoStream {
@@ -25,7 +33,7 @@ export function streamOf(m: MediaItem): VideoStream {
 
 const rank = (m: MediaItem) => (m.kind === 'hls' || m.kind === 'dash' ? 0 : m.kind === 'video' ? 1 : 2);
 
-const option = (m: MediaItem, group: VideoOption['group']): VideoOption => ({ id: `s:${m.key}`, label: mediaLabel(m), detail: mediaDetail(m), group, stream: streamOf(m) });
+const option = (m: MediaItem, group: VideoOption['group'], title?: string): VideoOption => ({ id: `s:${m.key}`, label: mediaLabel(m), detail: mediaDetail(m, title), group, stream: streamOf(m) });
 
 /** At most this many manifests are read for their qualities per menu, each for at most this long:
  *  the menu waits for them, and a slow or failing one keeps its single entry. */
@@ -89,14 +97,38 @@ function noticeFor(err: NativeError): string {
   }
 }
 
+/** The menu entry that asks for a direct download even where the site is known to refuse them. */
+const DIRECT_LABEL = 'Direct first · ';
+
 export async function videoOptions(
-  msg: { pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string },
+  msg: { pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string; quick?: boolean; quickSrc?: string },
   tab: chrome.tabs.Tab | undefined,
 ): Promise<VideoOptionsResult> {
   const st = await getState();
+  const preferred = msg.quick ? normalizeQuality((await api.storage.local.get(QUALITY_KEY))[QUALITY_KEY]) : 0;
+  const picked = (options: VideoOption[]) => {
+    const pick = preferredOption(options, preferred);
+    return pick ? { pickId: pick.id } : {};
+  };
   // "Never capture on these sites" covers the video button too: no yt-dlp, no manifests, no cookies.
   if (isExcluded([msg.pageUrl, msg.postUrl, tab?.url], st.settings.excludedSites)) {
     return { source: 'sniffed', options: [], notice: t('videoSiteExcluded') };
+  }
+  // Only an exact match for the playing element may skip the chooser. A tab can
+  // contain unrelated ads and other players. Never guess based on size or order.
+  if (msg.quickSrc && tab?.id !== undefined) {
+    const media = visibleMedia(await getTabMedia(tab.id));
+    const playing = playingMedia(media, msg.quickSrc);
+    if (playing && eligible(playing, msg.pageUrl, tab, st.settings.excludedSites)) {
+      // Another quality only if the player itself lists it and the browser has seen it as media.
+      const own = preferred ? (msg.sources ?? []).map((s) => playingMedia(media, s.url)).filter((m) => m !== undefined) : [];
+      const usable = own.filter((m) => eligible(m, msg.pageUrl, tab, st.settings.excludedSites));
+      const best = preferredOption(usable.map((m) => option(m, 'element')), preferred);
+      const hit = usable.find((m) => `s:${m.key}` === best?.id) ?? playing;
+      // Where the app gets the file itself, that is better: it can be paused and resumed.
+      const direct = (await routeFor(tab.url ?? msg.pageUrl)) === 'direct';
+      return { source: 'sniffed', matchedSource: msg.quickSrc, options: [{ ...option(hit, 'element'), ...(direct ? {} : { browserAssist: true }) }] };
+    }
   }
   let notice: string | undefined;
   if (isVideoSite(msg.pageUrl, st.settings.videoSites) || isVideoSite(tab?.url, st.settings.videoSites)) {
@@ -118,7 +150,7 @@ export async function videoOptions(
         formatId: f.id,
         ...(f.note ? { detail: f.note } : {}),
       }));
-      if (options.length) return { source: 'probe', pageUrl, ...(reply.title ? { title: reply.title } : {}), options };
+      if (options.length) return { source: 'probe', pageUrl, ...(reply.title ? { title: reply.title } : {}), options, ...picked(options) };
       notice = t('videoNoFormats');
     } catch (e) {
       notice = noticeFor(e as NativeError);
@@ -127,21 +159,76 @@ export async function videoOptions(
   const media = tab?.id !== undefined ? visibleMedia(await getTabMedia(tab.id)) : [];
   // The hovered video first: on a feed the tab also holds other posts' and autoplaying ads'
   // streams, and the largest of those is rarely the one the user pointed at.
-  const own = elementMedia(msg.sources ?? [], media, msg.pageUrl);
+  const sources = (msg.sources ?? []).map(source => {
+    const hit = playingMedia(media, source.url);
+    return hit ? { ...source, url: hit.url } : source;
+  });
+  // An unobserved player endpoint is not a downloadable file.
+  const usable = sources.filter(s => !playerEndpoint(s.url) || media.some(m => m.url === s.url));
+  if (usable.length !== sources.length) {
+    notice = media.length ? 'Select the detected video by size. The player link could not be matched.' :
+      'Play the video for a few seconds, then reopen this menu.';
+  }
+  const own = elementMedia(usable, media, msg.pageUrl);
   const ownKeys = new Set(own.map((m) => m.key));
   const rest = media.filter((m) => !ownKeys.has(m.key)).sort((a, b) => rank(a) - rank(b) || (b.size ?? 0) - (a.size ?? 0));
   const incognito = !!tab?.incognito;
   let budget = EXPAND_MAX;
   const entries = (m: MediaItem, group: VideoOption['group']) =>
     (m.kind === 'hls' || m.kind === 'dash') && !locksAccount(m.url, m.frameUrl, msg.pageUrl, tab?.url) && budget-- > 0
-      ? expandStream(m, group, msg.pageUrl, incognito) : Promise.resolve([option(m, group)]);
+      ? expandStream(m, group, msg.pageUrl, incognito) : Promise.resolve([option(m, group, permalinkTitle(tab?.url) || permalinkTitle(msg.pageUrl) || videoTitle(msg.title, tab?.title))]);
   const expanded = await Promise.all([...own.map((m) => entries(m, 'element')), ...rest.map((m) => entries(m, 'stream'))]);
-  const options = expanded.flat();
-  return { source: 'sniffed', options, ...(notice ? { notice } : {}) };
+  const options = expanded.flat().flatMap(o => {
+    const hit = media.find(m => m.url === o.stream?.url);
+    if (!hit || !eligible(hit, msg.pageUrl, tab, st.settings.excludedSites)) return [o];
+    return [{ ...o, id: 'assist:' + o.id, label: 'Browser assist · ' + o.label, detail: 'Start in Prism • keep browser open', browserAssist: true }, { ...o, label: DIRECT_LABEL + o.label }];
+  });
+  return { source: 'sniffed', options, ...(notice ? { notice } : {}), ...picked(options) };
 }
 
-export async function sendVideo(pageUrl: string, title: string, option: VideoOption, tab: chrome.tabs.Tab | undefined): Promise<void> {
+/** The app may have to start (8 s) and then tries the link for up to 10 s before it answers. */
+const DIRECT_FIRST_TIMEOUT_MS = 25_000;
+const PLAY_FIRST = 'Play the video for a few seconds, then try again.';
+
+export async function sendVideo(pageUrl: string, title: string, option: VideoOption, tab: chrome.tabs.Tab | undefined, popupMedia?: MediaItem, sent?: SentRef): Promise<{ queued?: boolean }> {
   const incognito = !!tab?.incognito;
+  const page = tab?.url ?? pageUrl;
+  const done = () => void (incognito ? undefined : rememberSent(sent));
+  const throughBrowser = async (m: MediaItem) => ({ queued: await enqueueAssist(m, title, pageUrl, tab?.id, done) });
+  title = permalinkTitle(tab?.url) || permalinkTitle(pageUrl) || videoTitle(title) || await tabVideoTitle(tab) || title;
+  if (option.browserAssist) {
+    const hit = tab?.id === undefined ? undefined : (await getTabMedia(tab.id)).find(m => m.url === option.stream?.url);
+    if (!hit || !eligible(hit, pageUrl, tab, (await getState()).settings.excludedSites)) throw new Error('Reload the player and try again');
+    return throughBrowser(hit);
+  }
+  if (!popupMedia && !option.formatId && option.stream && incognito && playerEndpoint(option.stream.url)) throw new Error(PLAY_FIRST);
+  // Playback may redirect after the floating menu has already been rendered.
+  // Resolve only the selected source, never another rendition or an ad.
+  if (!popupMedia && !option.formatId && option.stream?.kind === 'direct' && tab?.id !== undefined && !incognito) {
+    const source = option.stream.url;
+    const excluded = (await getState()).settings.excludedSites;
+    const lookup = async () => playingMedia(visibleMedia(await getTabMedia(tab.id!)), source);
+    let hit = await lookup();
+    const playerLink = playerEndpoint(source);
+    for (let i = 0; playerLink && !hit && i < 6; i++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      hit = await lookup();
+    }
+    if (!hit && playerLink) throw new Error(PLAY_FIRST);
+    if (hit && (playerLink || eligible(hit, pageUrl, tab, excluded))) {
+      option = { ...option, stream: streamOf(hit) };
+      if (eligible(hit, pageUrl, tab, excluded)) popupMedia = hit;
+    }
+  }
+  // Known to refuse the app: don't make the user wait for the same answer again.
+  if (popupMedia && !option.label.startsWith(DIRECT_LABEL) && (await routeFor(page)) === 'assist') {
+    try {
+      return await throughBrowser(popupMedia);
+    } catch (e) {
+      await rememberRoute(page, undefined);
+      throw e;
+    }
+  }
   const msg: VideoRequest = option.formatId
     ? {
         type: 'video',
@@ -163,16 +250,45 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
         userAgent: userAgent(),
         incognito,
       };
-  const reply = await native.request(msg, { timeoutMs: actionTimeout() });
+  if (popupMedia) msg.popupAssist = true;
+  const reply = await native.request(msg, { timeoutMs: popupMedia ? DIRECT_FIRST_TIMEOUT_MS : actionTimeout() });
+  if (popupMedia && reply.accepted === false && reply.browserOnly === true) {
+    const r = await throughBrowser(popupMedia);
+    await rememberRoute(page, 'assist');
+    return r;
+  }
   if (reply.accepted === false) throw new Error(t('videoDeclined'));
+  if (popupMedia && reply.verified) await rememberRoute(page, 'direct');
+  done();
+  return {};
+}
+
+const sentRef = (m: MediaItem, page: string, title = ''): SentRef => ({ page, title, src: m.originalUrl ?? m.url });
+
+/**
+ * The media the browser received for a page's `<video src>`, sent like the video button does (direct
+ * first, then through the browser). False when the tab has none for it: the caller sends the address
+ * itself, unless it is only a player address, which can never be downloaded.
+ */
+export async function sendPlayingMedia(src: string, pageUrl: string, tab: chrome.tabs.Tab | undefined): Promise<boolean> {
+  const hit = tab?.id === undefined ? undefined : playingMedia(visibleMedia(await getTabMedia(tab.id)), src);
+  if (!hit) {
+    if (playerEndpoint(src)) throw new Error(PLAY_FIRST);
+    return false;
+  }
+  const fallback = eligible(hit, pageUrl, tab, (await getState()).settings.excludedSites) ? hit : undefined;
+  await sendVideo(pageUrl, tab?.title ?? '', option(hit, 'element'), tab, fallback, sentRef(hit, tab?.url ?? pageUrl, tab?.title));
+  return true;
 }
 
 /** Popup "Download" on a sniffed media item. */
-export async function downloadMedia(tabId: number, key: string): Promise<void> {
+export async function downloadMedia(tabId: number, key: string, browserAssist = false): Promise<{ queued?: boolean }> {
   const tab = await tabInfo(tabId);
   const m = (await getTabMedia(tabId)).find((x) => x.key === key);
   if (!m) throw new Error(t('mediaGone'));
   // The tab's title without "(3) " and " | Facebook"; the stream's name when the tab names only the site (#321).
-  const title = bestTitle(tab?.title, m.name) || tab?.title || m.name;
-  await sendVideo(tab?.url ?? m.frameUrl ?? '', title, { id: `s:${m.key}`, label: mediaLabel(m), group: 'stream', stream: streamOf(m) }, tab);
+  const title = videoTitle(await tabVideoTitle(tab), m.name) || m.name;
+  const page = tab?.url ?? m.frameUrl ?? '';
+  const fallback = eligible(m, page, tab, (await getState()).settings.excludedSites) ? m : undefined;
+  return sendVideo(page, title, { browserAssist, id: `s:${m.key}`, label: mediaLabel(m), group: 'stream', stream: streamOf(m) }, tab, fallback, sentRef(m, page, title));
 }

@@ -58,3 +58,7 @@ main { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.bad { color: var(--bad); }
+.media-actions { display: grid; gap: 3px; }
+.job progress { width: 100%; height: 4px; margin-top: 4px; accent-color: #5b6cff; }
+.job.failed .meta { color: var(--bad); white-space: normal; }
+#assist-section .hint { margin: 0; padding: 0 8px; }

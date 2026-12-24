@@ -1,3 +1,5 @@
+import { setCloseGuard } from './close-guard';
+import { pageTitle } from './page-title';
 /** Content script (all frames, document_start): bypass modifier + video button. */
 import { api } from '../shared/api';
 import { MOVABLE_KEY, POSITIONS_KEY, normalizeSpots, siteHost, spotFor, withSpot } from '../shared/button-position';
@@ -65,6 +67,10 @@ if (!window.__prismContentLoaded) {
   });
   // Context menu "Download with Prism" on a video that has no downloadable URL (blob:).
   api.runtime.onMessage.addListener((msg: { kind?: string } | undefined, _sender, sendResponse) => {
+    if (msg?.kind === 'pageVideoTitle') { sendResponse(pageTitle()); return false; }
+    if (msg?.kind === 'assistGuard') { setCloseGuard(!!(msg as { on?: boolean }).on); return false; }
+    if (msg?.kind === 'playingVideo') { sendResponse(button.playingScore()); return false; }
+    if (msg?.kind === 'downloadPlaying') { sendResponse({ ok: button.downloadPlaying() }); return false; }
     if (msg?.kind !== 'showVideoMenu') return false;
     sendResponse({ ok: button.openForContextMenu() });
     return false;

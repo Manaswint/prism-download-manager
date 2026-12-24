@@ -57,3 +57,54 @@ export function bestTitle(...candidates: Array<string | undefined>): string {
   }
   return '';
 }
+
+const VIDEO_EXT = /\.(mp4|m4v|webm|mov|mkv|avi|ts|m3u8|mpd)$/i;
+
+export function opaqueVideoName(name: string): boolean {
+  const stem = name.replace(VIDEO_EXT, '').trim();
+  return /^(?:(?:video|clip|file)[-_ ]*)?\d+(?:[-_.]\d+)*(?:[-_ ]\d+p)?$/i.test(stem)
+    || /^(?:[a-f\d]{16,}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(stem);
+}
+
+export function videoTitle(...choices: Array<string | undefined>): string {
+  for (const raw of choices) {
+    const s = cleanTitle(raw).replace(/\s*\(\d+\s*[×x]\s*\d+\)$/i, '').replace(VIDEO_EXT, '');
+    if (/^(?:https?:|blob:|player$|video player$|play$)/i.test(s)) continue;
+    if (opaqueVideoName(s) && !/^\d{4}$/.test(s)) continue;
+    const safe = s.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, ' ')
+      .replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
+    if (!isPlaceholderTitle(safe)) return safe;
+  }
+  return '';
+}
+
+export function namedVideo(filename: string, title?: string): string {
+  const ext = filename.match(VIDEO_EXT)?.[0];
+  const name = videoTitle(title);
+  return ext && name && opaqueVideoName(filename) ? name + ext : filename;
+}
+
+/** Hosts named at build time (build.mjs: PRISM_PERMALINK_TITLE_SITES or local-sites.json). */
+declare const PERMALINK_TITLE_SITES: string[] | undefined;
+const permalinkSites: string[] = typeof PERMALINK_TITLE_SITES === 'undefined' ? [] : PERMALINK_TITLE_SITES;
+
+// Localized watch pages keep the original words in the video permalink.
+// Ignore query strings and reject IDs, encoded separators and listing pages.
+export function permalinkTitle(page?: string, sites = permalinkSites): string {
+  if (!page) return '';
+  try {
+    const url = new URL(page);
+    if (url.protocol !== 'https:' || !sites.includes(url.hostname.replace(/^www\./, ''))) return '';
+    const slug = url.pathname.match(/^\/[a-z]{2}(?:-[a-z]{2})?\/videos\/([a-z0-9]+(?:-[a-z0-9]+)+)\/?$/i)?.[1];
+    if (!slug || slug.length > 200 || !/[a-z]{2}/i.test(slug) || opaqueVideoName(slug)) return '';
+    const words = slug.toLowerCase().split('-');
+    const acronyms = new Set(['bbc', 'hd', 'uhd', 'usa', 'uk', 'tv', 'vr', 'pov']);
+    return videoTitle(words.map((word, i) => {
+      if (acronyms.has(word)) return word.toUpperCase();
+      if (i && /^(a|an|and|at|by|for|in|of|on|or|the|to|with)$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }).join(' '));
+  } catch {
+    return '';
+  }
+}

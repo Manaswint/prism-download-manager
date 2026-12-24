@@ -14,6 +14,7 @@ export interface ConnectionInfo {
 }
 
 export interface VideoOption {
+  browserAssist?: boolean;
   id: string;
   label: string;
   detail?: string;
@@ -25,7 +26,27 @@ export interface VideoOption {
   stream?: VideoStream;
 }
 
+/** One video on one page, for the "already sent" mark. `src`: what its element plays. */
+export interface SentRef {
+  page: string;
+  title: string;
+  src?: string;
+}
+
+/** A browser-assisted download in the popup's list. */
+export interface AssistJob {
+  id: string;
+  title: string;
+  state: 'waiting' | 'running' | 'failed';
+  received: number;
+  size?: number;
+  error?: string;
+}
+
 export interface VideoOptionsResult {
+  /** The option one click takes, by the user's preferred quality. */
+  pickId?: string;
+  matchedSource?: string;
   source: 'probe' | 'sniffed';
   /** The page the app read the formats from (the hovered post on a feed); downloads use it. */
   pageUrl?: string;
@@ -36,11 +57,15 @@ export interface VideoOptionsResult {
 
 export type InternalMessage =
   | { kind: 'bypass'; url?: string; ts: number }
-  | { kind: 'videoOptions'; pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string }
-  | { kind: 'videoDownload'; pageUrl: string; title: string; option: VideoOption }
+  | { kind: 'videoOptions'; pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string; quick?: boolean; quickSrc?: string }
+  | { kind: 'videoDownload'; pageUrl: string; title: string; option: VideoOption; sent?: SentRef }
+  | { kind: 'videoSent'; ref: SentRef }
+  | { kind: 'assistCancel'; id: string }
+  | { kind: 'assistRetry'; id: string }
+  | { kind: 'forgetMemory' }
   | { kind: 'popupState'; tabId: number }
   | { kind: 'refreshStatus' }
-  | { kind: 'downloadMedia'; tabId: number; key: string }
+  | { kind: 'downloadMedia'; tabId: number; key: string; browserAssist?: boolean }
   /** The popup's Clear: forget the media found on this tab so far (#234). */
   | { kind: 'clearMedia'; tabId: number }
   | { kind: 'collect'; tabId: number; mode: BatchKind; frameId?: number }
@@ -50,9 +75,12 @@ export type InternalMessage =
   | { kind: 'saveSettings'; settings: unknown };
 
 export interface PopupState {
+  assistKeys?: string[];
+  assistJobs?: AssistJob[];
   connection: ConnectionInfo;
   media: MediaItem[];
   state: StoredState;
+  mediaTitle?: string;
   tabUrl?: string;
 }
 
@@ -60,4 +88,6 @@ export interface ActionResult {
   ok: boolean;
   error?: string;
   count?: number;
+  /** Waits for the browser-assisted downloads before it. */
+  queued?: boolean;
 }

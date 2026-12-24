@@ -395,5 +395,49 @@
   },
   "quality": {
     "message": "کیفیت"
+  },
+  "commandDownloadVideo": {
+    "message": "دانلود ویدیوی در حال پخش"
+  },
+  "alreadySent": {
+    "message": "این ویدیو را در $value1$ به Prism فرستاده‌اید.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "queued": {
+    "message": "در صف"
+  },
+  "cancel": {
+    "message": "لغو"
+  },
+  "browserDownloads": {
+    "message": "دانلودهای مرورگر"
+  },
+  "keepBrowserOpen": {
+    "message": "تا پایان آن‌ها مرورگر را باز نگه دارید."
+  },
+  "preferredQuality": {
+    "message": "کیفیت برای یک کلیک"
+  },
+  "preferredQualityHint": {
+    "message": "اگر ویدیو چند کیفیت داشته باشد، یک کلیک روی دکمهٔ ویدیو این کیفیت یا کیفیت پایین‌تر بعدی را می‌گیرد."
+  },
+  "qualityPlaying": {
+    "message": "کیفیت در حال پخش"
+  },
+  "remembered": {
+    "message": "سایت‌ها و ویدیوهای به‌خاطرسپرده"
+  },
+  "rememberedHint": {
+    "message": "Prism به یاد می‌سپارد کدام سایت‌ها به Browser assist نیاز دارند و کدام ویدیوها را فرستاده‌اید. فهرست فقط در همین مرورگر می‌ماند."
+  },
+  "forget": {
+    "message": "فراموش کن"
+  },
+  "forgotten": {
+    "message": "فراموش شد"
   }
 }

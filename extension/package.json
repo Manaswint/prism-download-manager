@@ -1,6 +1,6 @@
 {
   "name": "prism-extension",
-  "version": "1.4.0",
+  "version": "1.4.11",
   "private": true,
   "description": "Prism download manager browser integration (Chromium MV3 + Firefox MV3)",
   "license": "MIT",
@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "e2e": "node e2e/run.mjs",
-    "e2e:video-overlay": "node e2e/video-overlay.mjs"
+    "e2e:video-overlay": "node e2e/video-overlay.mjs",
+    "e2e:player": "node e2e/player-redirect.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.5",

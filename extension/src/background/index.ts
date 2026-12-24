@@ -1,3 +1,5 @@
+import { tabVideoTitle } from './page-title';
+import { eligible } from './assist';
 /**
  * Background entry (Chromium service worker / Firefox event page).
  * All listeners are registered synchronously at top level.
@@ -18,7 +20,11 @@ import { native } from './native';
 import { initRequestTracking } from './requests';
 import { clearTab, getTabMedia, initSniffer, onTabMediaChanged } from './sniffer';
 import { applyAppSettings, getConnection, getState, markConnected, markFailure, onConnectionChange, updateState } from './state';
+import { latestLinks } from './player';
 import { isAllowedSender } from './sender';
+import { downloadPlayingVideo, initShortcut } from './shortcut';
+import { assistJobs, cancelAssist, initAssistQueue, onAssistChanged, retryAssist } from './assist-queue';
+import { forgetAll, sentAt } from './memory';
 import { downloadMedia, sendVideo, videoOptions } from './video';
 
 export { isAllowedSender };
@@ -49,6 +55,11 @@ onTabMediaChanged((tabId) => {
 if (IS_FIREFOX) initFirefoxCapture();
 else initChromiumCapture();
 initMenus();
+initShortcut();
+initAssistQueue();
+onAssistChanged(() => {
+  api.runtime.sendMessage({ kind: 'assistChanged', jobs: assistJobs() }).catch(() => {});
+});
 
 // ---- hello / watchdog -----------------------------------------------------------
 
@@ -99,13 +110,24 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
     case 'videoOptions':
       return videoOptions(msg, sender.tab);
     case 'videoDownload':
-      await sendVideo(msg.pageUrl, msg.title, msg.option, sender.tab);
+      return { ok: true, ...(await sendVideo(msg.pageUrl, msg.title, msg.option, sender.tab, undefined, msg.sent)) } satisfies ActionResult;
+    case 'videoSent':
+      return sender.tab?.incognito ? undefined : sentAt(msg.ref);
+    case 'assistCancel':
+      cancelAssist(msg.id);
+      return { ok: true } satisfies ActionResult;
+    case 'assistRetry':
+      await retryAssist(msg.id);
+      return { ok: true } satisfies ActionResult;
+    case 'forgetMemory':
+      await forgetAll();
       return { ok: true } satisfies ActionResult;
     case 'popupState': {
       const [state, media, tab] = await Promise.all([getState(), getTabMedia(msg.tabId), tabInfo(msg.tabId)]);
-      const visible = visibleMedia(media);
+      const visible = latestLinks(visibleMedia(media));
       setTabCount(msg.tabId, streamRowCount(media));
-      return { connection: getConnection(), media: visible, state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
+      const assistKeys = visible.filter(m => eligible(m, tab?.url ?? '', tab, state.settings.excludedSites)).map(m => m.key);
+      return { connection: getConnection(), media: visible, mediaTitle: visible.length ? await tabVideoTitle(tab) : '', assistKeys, assistJobs: assistJobs(), state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
     }
     case 'refreshStatus':
       try {
@@ -118,8 +140,7 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
       }
       return getConnection();
     case 'downloadMedia':
-      await downloadMedia(msg.tabId, msg.key);
-      return { ok: true } satisfies ActionResult;
+      return { ok: true, ...(await downloadMedia(msg.tabId, msg.key, msg.browserAssist)) } satisfies ActionResult;
     case 'clearMedia':
       clearTab(msg.tabId);
       return { ok: true } satisfies ActionResult;
@@ -147,7 +168,7 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
 api.runtime.onMessage.addListener((msg: InternalMessage, sender, sendResponse) => {
   if (!msg || typeof msg !== 'object' || !('kind' in msg)) return false;
   // Our own broadcast to the popup (Firefox delivers it to the background page too).
-  if ((msg as { kind?: string }).kind === 'mediaChanged') return false;
+  if (['mediaChanged', 'assistChanged'].includes((msg as { kind: string }).kind)) return false;
   if (!isAllowedSender(msg.kind, sender, api.runtime.id, api.runtime.getURL(''))) {
     sendResponse({ ok: false, error: 'unauthorized sender' } satisfies ActionResult);
     return false;
@@ -170,6 +191,7 @@ Object.assign(globalThis, {
     collectAndSend,
     sendSingleLink,
     handleMenuClick,
+    downloadPlayingVideo,
     hello,
     actionTimeout,
   },

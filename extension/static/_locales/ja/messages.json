@@ -395,5 +395,49 @@
   },
   "quality": {
     "message": "画質"
+  },
+  "commandDownloadVideo": {
+    "message": "再生中の動画をダウンロード"
+  },
+  "alreadySent": {
+    "message": "この動画は$value1$にPrismへ送信済みです。",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "queued": {
+    "message": "順番待ち"
+  },
+  "cancel": {
+    "message": "キャンセル"
+  },
+  "browserDownloads": {
+    "message": "ブラウザー経由のダウンロード"
+  },
+  "keepBrowserOpen": {
+    "message": "完了するまでブラウザーを閉じないでください。"
+  },
+  "preferredQuality": {
+    "message": "ワンクリック時の画質"
+  },
+  "preferredQualityHint": {
+    "message": "動画に選択肢がある場合、動画ボタンのワンクリックでこの画質、なければその次に低い画質を使います。"
+  },
+  "qualityPlaying": {
+    "message": "再生中の画質"
+  },
+  "remembered": {
+    "message": "記憶したサイトと動画"
+  },
+  "rememberedHint": {
+    "message": "Browser assistが必要なサイトと送信済みの動画を記憶します。一覧はこのブラウザー内にのみ保存されます。"
+  },
+  "forget": {
+    "message": "消去"
+  },
+  "forgotten": {
+    "message": "消去しました"
   }
 }

@@ -1,3 +1,4 @@
+import { opaqueVideoName, videoTitle } from './titles';
 import { t } from './i18n';
 import type { StreamKind } from './protocol';
 import { fileExtension, filenameFromUrl } from './rules';
@@ -264,8 +265,26 @@ const MIME_CONTAINERS: Record<string, string> = {
   'audio/flac': 'FLAC',
 };
 
+function mediaContainer(m: MediaItem): string | undefined {
+  const ext = fileExtension(m.url);
+  if (VIDEO_EXTS.includes(ext) || AUDIO_EXTS.includes(ext)) return ext;
+  return MIME_CONTAINERS[m.mime?.split(';')[0]?.trim().toLowerCase() ?? ''];
+}
+
+export function displayMediaName(m: MediaItem, title?: string): string {
+  const name = videoTitle(title);
+  if (!name || m.kind !== 'video') return m.name;
+  if (/\.(php|aspx?|jsp|cgi)$/i.test(m.name) || opaqueVideoName(m.name)) {
+    const ext = mediaContainer(m);
+    return ext ? name + '.' + ext.toLowerCase() : name;
+  }
+  return m.name;
+}
+
 /** Second menu line: the file name when the URL has a real one, else the server (CDN URLs end in IDs). */
-export function mediaDetail(m: MediaItem): string {
+export function mediaDetail(m: MediaItem, title?: string): string {
+  const display = displayMediaName(m, title);
+  if (display !== m.name) return display;
   if (fileExtension(m.url)) return m.name;
   try {
     return new URL(m.url).hostname;
@@ -277,12 +296,12 @@ export function mediaDetail(m: MediaItem): string {
 /** Menu label: `720p · MP4 · 5.1 MB`. */
 export function mediaLabel(m: MediaItem): string {
   // Container from the extension, else from the MIME type (CDN URLs often have no extension).
-  const container = fileExtension(m.url) || MIME_CONTAINERS[m.mime?.toLowerCase() ?? ''];
+  const container = mediaContainer(m);
   const kind = m.kind === 'hls' ? 'HLS' : m.kind === 'dash' ? 'DASH' : container || (m.kind === 'audio' ? t('audio') : t('video'));
   const parts = [m.quality ?? (m.kind === 'audio' ? t('audio') : m.kind === 'hls' || m.kind === 'dash' ? t('stream') : t('video')), kind];
   const size = humanSize(m.size);
   if (size) parts.push(size);
-  return parts.join(' · ');
+  return [...new Set(parts)].join(' · ');
 }
 
 /**
@@ -321,6 +340,8 @@ export function elementMedia(sources: ElementSource[], sniffed: MediaItem[], pag
 export const MIN_DIRECT_MEDIA_BYTES = 64 * 1024;
 
 export interface MediaItem {
+  /** Player URL before an observed redirect in this tab. */
+  originalUrl?: string;
   key: string;
   url: string;
   kind: MediaKind;
@@ -349,6 +370,11 @@ export function addMedia(list: MediaItem[], item: MediaItem, maxItems = 100): { 
   const idx = list.findIndex((m) => m.key === item.key);
   if (idx >= 0) {
     const prev = list[idx]!;
+    if (item.originalUrl && item.url === prev.url && item.originalUrl !== prev.originalUrl) {
+      const next = list.slice();
+      next[idx] = { ...prev, ...item, size: (item.size ?? 0) > (prev.size ?? 0) ? item.size : prev.size };
+      return { list: next, changed: true };
+    }
     if ((item.size ?? 0) > (prev.size ?? 0)) {
       const next = list.slice();
       next[idx] = { ...prev, size: item.size };

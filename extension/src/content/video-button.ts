@@ -1,3 +1,4 @@
+import { pageTitle } from './page-title';
 import { getLanguage, isRtl, t } from '../shared/i18n';
 /**
  * Floating "Download" pill shown over videos on hover (Shadow DOM isolated).
@@ -9,8 +10,8 @@ import { type ButtonSpot, areaOn, clampToViewport, placeAt, sameSpot, spotAt } f
 import { icons, prismMark } from '../shared/icons';
 import { type ElementSource, elementSources, linkedinCommentaryPath, linkedinPostPath, postUrl } from '../shared/media';
 import { isVideoSite } from '../shared/rules';
-import { bestTitle } from '../shared/titles';
-import type { ActionResult, VideoOption, VideoOptionsResult } from '../shared/messages';
+import { permalinkTitle, videoTitle } from '../shared/titles';
+import type { ActionResult, SentRef, VideoOption, VideoOptionsResult } from '../shared/messages';
 import type { VideoButtonStyle } from '../shared/protocol';
 import { FullscreenState } from './fullscreen';
 import { VIDEO_BUTTON_CSS } from './styles';
@@ -24,7 +25,7 @@ const IS_YOUTUBE = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
 
 /** yt-dlp's title unless it is only "Facebook video #<id>" or the like (#321), else the page's. */
 function titleOf(res: VideoOptionsResult | undefined, pageTitle: string): string {
-  return bestTitle(res?.title, pageTitle) || res?.title || pageTitle;
+  return videoTitle(res?.title, pageTitle) || res?.title || pageTitle;
 }
 
 function esc(s: string): string {
@@ -192,9 +193,13 @@ export class VideoButton {
   private contextOnly = false;
   private enabled = false;
   private compact = false;
+  /** When the video under the button was last sent to Prism. */
+  private sentOn: number | undefined;
+  private pillTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What the app read from a video page (slow to read), for a while. Detected streams are never kept. */
+  private probes = new Map<string, { at: number; res: VideoOptionsResult }>();
   private videoSites: string[] = [];
   private observer: MutationObserver | null = null;
-  private cache = new Map<string, { at: number; res: Promise<VideoOptionsResult | undefined> }>();
   private scanQueued = false;
   /** The video under the last right-click (for the context menu's "Download with Prism"). */
   private contextVideo: { v: HTMLVideoElement; at: number } | null = null;
@@ -400,7 +405,8 @@ export class VideoButton {
       e.preventDefault();
       e.stopPropagation();
       if (!e.isTrusted) return;
-      void this.toggleMenu();
+      const menuOnly = e.shiftKey || (e.target instanceof Element && !!e.target.closest('.chev'));
+      void this.toggleMenu(!menuOnly);
     });
     this.wrap.querySelector('.dismiss')!.addEventListener('click', (e) => {
       e.preventDefault();
@@ -597,6 +603,7 @@ export class VideoButton {
     // No reading of qualities until the menu is opened: a probe carries the user's cookies to
     // yt-dlp, and a session used outside the browser while merely hovering got accounts locked.
     this.resetPill();
+    void this.checkSent();
     this.position();
   }
 
@@ -670,7 +677,7 @@ export class VideoButton {
   }
 
   private onNavigate = (): void => {
-    this.cache.clear();
+    this.probes.clear();
     this.hide(true);
     this.queueScan();
   };
@@ -700,6 +707,35 @@ export class VideoButton {
     return true;
   }
 
+  /** The video a shortcut means: the biggest one playing here, else the biggest one started. */
+  private playing(): { v: HTMLVideoElement; score: number } | undefined {
+    let best: { v: HTMLVideoElement; score: number } | undefined;
+    for (const v of document.querySelectorAll('video')) {
+      const r = v.getBoundingClientRect();
+      if (!v.isConnected || !targetOf(v) || r.width < 1 || r.height < 1 || (v.paused && !v.currentTime)) continue;
+      const score = r.width * r.height * (v.paused || v.ended ? 1 : 1e6);
+      if (!best || score > best.score) best = { v, score };
+    }
+    return best;
+  }
+
+  playingScore(): number {
+    return this.enabled && !this.fullscreen.active ? (this.playing()?.score ?? 0) : 0;
+  }
+
+  /** The keyboard shortcut: the same as one click on that video's button. */
+  downloadPlaying(): boolean {
+    const v = this.enabled && !this.fullscreen.active ? this.playing()?.v : undefined;
+    if (!v) return false;
+    this.hide(true);
+    const identity = videoIdentity(v);
+    this.contextOnly = this.isDismissed(v, identity);
+    this.show(v, identity);
+    if (!this.current) return false;
+    void this.toggleMenu(true);
+    return true;
+  }
+
   private onDocDown = (e: Event): void => {
     if (!this.menuOpen || !this.host) return;
     if (e.composedPath().includes(this.host)) return;
@@ -720,7 +756,7 @@ export class VideoButton {
     const v = this.current;
     const src = v?.currentSrc || v?.src || '';
     // The post's text or the tab's title without the site's name; as before when neither says more.
-    const title = (v && bestTitle(postText(v), document.title)) || document.title || location.hostname;
+    const title = permalinkTitle(location.href) || videoTitle(v ? postText(v) : undefined, v?.title, pageTitle()) || (window === window.top ? document.title : '');
     const pageUrl = location.href;
     // What this very <video> plays, so the menu can put it before the tab's other streams.
     const sources = v
@@ -738,17 +774,24 @@ export class VideoButton {
     return { pageUrl, title, sources, ...(post ? { postUrl: post } : {}), key: `${pageUrl}|${post ?? ''}|${src}` };
   }
 
-  private options(): Promise<VideoOptionsResult | undefined> {
-    const c = this.context();
-    const hit = this.cache.get(c.key);
-    if (hit && Date.now() - hit.at < 600_000) return hit.res;
-    const res = sendInternal<VideoOptionsResult>({ kind: 'videoOptions', pageUrl: c.pageUrl, title: c.title, sources: c.sources, ...(c.postUrl ? { postUrl: c.postUrl } : {}) });
-    this.cache.set(c.key, { at: Date.now(), res });
-    // Don't cache failures/empties for long.
-    void res.then((r) => {
-      if ((!r || !r.options.length) && this.cache.get(c.key)?.res === res) this.cache.delete(c.key);
-    });
-    return res;
+  private sentRef(c = this.context()): SentRef {
+    return { page: c.postUrl ?? c.pageUrl, title: c.title, src: this.current?.currentSrc || this.current?.src || undefined };
+  }
+
+  /** Marks the button when this video was sent before, so it isn't downloaded twice by accident. */
+  private async checkSent(): Promise<void> {
+    const v = this.current;
+    this.markSent(undefined);
+    if (!v) return;
+    const at = await sendInternal<number>({ kind: 'videoSent', ref: this.sentRef() });
+    if (v === this.current && typeof at === 'number') this.markSent(at);
+  }
+
+  private markSent(at: number | undefined): void {
+    this.sentOn = at;
+    if (!this.host) return;
+    this.pill.classList.toggle('sent', at !== undefined);
+    this.pill.title = at === undefined ? t('downloadThisVideo') : t('alreadySent', new Date(at).toLocaleDateString());
   }
 
   private closeMenu(): void {
@@ -764,7 +807,7 @@ export class VideoButton {
     this.pill.setAttribute('aria-expanded', 'false');
   }
 
-  private async toggleMenu(): Promise<void> {
+  private async toggleMenu(quick = false): Promise<void> {
     if (this.menuOpen) {
       this.closeMenu();
       return;
@@ -775,12 +818,16 @@ export class VideoButton {
     this.menu.classList.add('open');
     this.position();
     if (!this.menuOpen) return;
+    // Sent before: one click shows the choices instead of downloading it again.
+    if (this.sentOn !== undefined) quick = false;
     const session = ++this.menuSession;
     const ctx = this.context();
     this.menu.innerHTML = `<div class="loading"><span class="spin"></span>${t('findingQualities')}</div>`;
     // On a video site's single post / video page "Best quality" works right away: the app picks
     // the best format (within the preferred quality) once it has read the page.
-    const best = this.bestTarget(ctx);
+    const player = this.current;
+    const quickSrc = quick && player.currentSrc.startsWith('https:') ? player.currentSrc : undefined;
+    const best = quickSrc ? undefined : this.bestTarget(ctx);
     if (best) {
       this.menu.insertAdjacentHTML(
         'beforeend',
@@ -792,9 +839,22 @@ export class VideoButton {
         void this.choose({ id: 'fmt:best', label: t('bestQuality'), group: 'video', formatId: 'best' }, ctx.title, ctx.key, best);
       });
     }
-    const res = await this.options();
+    // Refresh on each click so a menu opened before playback cannot hide a new stream.
+    const kept = this.probes.get(ctx.key);
+    const res = !quick && kept && Date.now() - kept.at < 600_000 ? kept.res : await sendInternal<VideoOptionsResult>({
+      kind: 'videoOptions', pageUrl: ctx.pageUrl, title: ctx.title,
+      sources: ctx.sources, postUrl: ctx.postUrl, quick, quickSrc,
+    });
+    if (res?.source === 'probe' && res.options.length && res !== kept?.res) this.probes.set(ctx.key, { at: Date.now(), res });
     if (session !== this.menuSession) return;
     if (ctx.key !== this.context().key) return this.closeMenu();
+    const pick = res?.options?.[0];
+    if (quickSrc && player === this.current && res?.options.length === 1 && pick &&
+        pick.group === 'element' && res.matchedSource === quickSrc && player.currentSrc === quickSrc) {
+      return this.choose(pick, ctx.title, ctx.key);
+    }
+    const preferred = quick && player === this.current ? res?.options.find((o) => o.id === res.pickId) : undefined;
+    if (res && preferred) return this.choose(preferred, titleOf(res, ctx.title), ctx.key, preferred.formatId ? res.pageUrl : undefined);
     this.renderMenu(ctx.title, ctx.key, res);
   }
 
@@ -812,6 +872,7 @@ export class VideoButton {
       ['stream', own ? t('otherStreams') : t('streamsOnPage')],
     ];
     let html = head;
+    if (this.sentOn !== undefined) html += `<div class="note">${esc(t('alreadySent', new Date(this.sentOn).toLocaleDateString()))}</div>`;
     if (res.notice) html += `<div class="note">${esc(res.notice)}</div>`;
     if (!res.options.length) {
       html += `<div class="empty">${t('noStreams')}</div>`;
@@ -852,27 +913,40 @@ export class VideoButton {
     if (key !== ctx.key) return;
     const session = this.menuSession;
     const label = this.pill.querySelector('.label')!;
+    clearTimeout(this.pillTimer);
     if (this.current) label.textContent = t('sending');
-    const r = await sendInternal<ActionResult>({ kind: 'videoDownload', pageUrl: pageUrl ?? ctx.pageUrl, title, option });
+    const r = await sendInternal<ActionResult>({ kind: 'videoDownload', pageUrl: pageUrl ?? ctx.pageUrl, title, option, sent: this.sentRef(ctx) });
     if (!this.current || session !== this.menuSession || ctx.key !== this.context().key) return;
     if (r?.ok) {
       this.pill.classList.add('done');
-      label.textContent = t('sentToPrism');
+      label.textContent = r.queued ? t('queued') : t('sentToPrism');
+      if (!option.browserAssist && !r.queued) this.sentOn = Date.now();
       this.pill.querySelector('.chev')!.innerHTML = icons.check(14);
     } else {
       this.pill.classList.add('err');
-      label.textContent = r?.error ? t('prismUnavailable') : t('failed');
+      label.textContent = option.browserAssist ? 'Browser assist failed' : r?.error ? t('prismUnavailable') : t('failed');
       this.pill.title = r?.error ?? t('couldNotReachPrism');
+      if (r?.error && option.group !== 'audio') this.showReason(r.error);
     }
-    setTimeout(() => {
-      if (session === this.menuSession && ctx.key === this.context().key) this.resetPill();
+    clearTimeout(this.pillTimer);
+    this.pillTimer = setTimeout(() => {
+      if (ctx.key === this.context().key) this.resetPill();
     }, 2200);
+  }
+
+  /** Why it failed, in the open menu: the pill has no room and its tooltip is easily missed. */
+  private showReason(reason: string): void {
+    this.menuOpen = true;
+    this.pill.setAttribute('aria-expanded', 'true');
+    this.menu.innerHTML = `<div class="note" role="alert">${esc(reason)}</div>`;
+    this.menu.classList.add('open');
+    this.position();
   }
 
   private resetPill(): void {
     if (!this.host) return;
     this.pill.classList.remove('done', 'err');
-    this.pill.title = t('downloadThisVideo');
+    this.markSent(this.sentOn);
     this.pill.querySelector('.label')!.textContent = t('download');
     this.pill.querySelector('.chev')!.innerHTML = icons.chevronDown(14);
   }
