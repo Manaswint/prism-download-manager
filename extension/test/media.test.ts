@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type MediaItem, addMedia, classifyMedia, elementMedia, elementSources, familyKeyOf, groupStreams, humanSize, isIgnoredMediaUrl, linkedinCommentaryPath, linkedinPostPath, mediaDetail, mediaKey, mediaLabel, postUrl, qualityFromUrl, streamHeight, streamRowCount, totalSize, variantLabel, visibleMedia } from '../src/shared/media';
+import { type MediaItem, addMedia, displayMediaName, classifyMedia, elementMedia, elementSources, familyKeyOf, groupStreams, humanSize, isIgnoredMediaUrl, linkedinCommentaryPath, linkedinPostPath, mediaDetail, mediaKey, mediaLabel, postUrl, qualityFromUrl, streamHeight, streamRowCount, totalSize, variantLabel, visibleMedia } from '../src/shared/media';
 
 const LI = 'https://dms.licdn.com/playlist/vid/v2/D5610AQFKo9M0zqY2_g';
 
@@ -291,4 +291,13 @@ describe('stream families (one row per stream, every address kept; Dragonchan12,
     expect(groupStreams([item({ url: 'blob:https://x.test/abc', key: 'b1' }), item({ url: 'blob:https://x.test/def', key: 'b2' })]).length).toBe(2);
     expect(streamRowCount([master, r720, r1080, item({ url: 'https://cdn.x.test/hls/s1.ts', key: 's1', kind: 'segment' })])).toBe(1);
   });
+});
+
+it('uses the player title for PHP endpoints and labels the actual video format', () => {
+  const m = item({ kind: 'video', url: 'https://example.org/remote_control.php?id=314', name: 'remote_control.php', mime: 'video/mp4' });
+  expect(displayMediaName(m, 'Mountain walk')).toBe('Mountain walk.mp4');
+  expect(mediaDetail(m, 'Mountain walk')).toBe('Mountain walk.mp4');
+  expect(mediaLabel(m)).toContain('MP4');
+  expect(mediaLabel({ ...m, mime: 'application/octet-stream' })).not.toContain('PHP');
+  expect(displayMediaName({ ...m, mime: 'application/octet-stream' }, 'Mountain walk')).toBe('Mountain walk');
 });

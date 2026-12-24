@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestTitle, cleanTitle, isPlaceholderTitle } from '../src/shared/titles';
+import { permalinkTitle, bestTitle, cleanTitle, isPlaceholderTitle } from '../src/shared/titles';
 
 // #321: Facebook and Douyin videos were named after their IDs.
 describe('video titles', () => {
@@ -45,5 +45,36 @@ describe('video titles', () => {
     expect(bestTitle('A real yt-dlp title', 'post text')).toBe('A real yt-dlp title');
     expect(bestTitle('Facebook video #1234567890123456', '(2) Facebook')).toBe('');
     expect(bestTitle()).toBe('');
+  });
+});
+
+import { namedVideo, videoTitle } from '../src/shared/titles';
+
+it('falls back from player IDs to readable titles', () => {
+  expect(videoTitle('123456.mp4 (1920×1080)', 'Video Player', 'Morning walk.mp4')).toBe('Morning walk');
+  expect(videoTitle('e9a56bb5-8d13-404a-9eaa-aaaaaaaaaaaa.mp4', '日落')).toBe('日落');
+  expect(videoTitle('https://example.org/123.mp4', '2024')).toBe('2024');
+});
+
+it('keeps the original format and leaves unrelated names alone', () => {
+  expect(namedVideo('12345.ts', '../Trip: part 1')).toBe('Trip part 1.ts');
+  expect(namedVideo('12345.mp4', 'Trip.mp4')).toBe('Trip.mp4');
+  expect(namedVideo('12345.mp4', 'Player')).toBe('12345.mp4');
+  expect(namedVideo('12345.pdf', 'Trip')).toBe('12345.pdf');
+  expect(namedVideo('Holiday.mov', 'Trip')).toBe('Holiday.mov');
+});
+
+describe('localized video permalinks', () => {
+  const sites = ['player.example'];
+  it('uses the original words and ignores tracking parameters', () => {
+    expect(permalinkTitle('https://www.player.example/fr/videos/jane-watches-a-bbc-show-for-christmas/?source=test', sites))
+      .toBe('Jane Watches a BBC Show for Christmas');
+  });
+  it('preserves the regular title for unrelated pages and unsafe or opaque slugs', () => {
+    for (const path of ['fr/categories/example-page/', 'videos/example-title/', 'fr/videos/123-456/', 'fr/videos/a%2Fb-title/']) {
+      expect(permalinkTitle('https://player.example/' + path, sites)).toBe('');
+    }
+    expect(permalinkTitle('https://player.example.example.org/fr/videos/another-title', sites)).toBe('');
+    expect(permalinkTitle('https://player.example/fr/videos/another-title/')).toBe('');
   });
 });
