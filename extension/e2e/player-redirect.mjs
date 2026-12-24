@@ -23,21 +23,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', join(tmp, 'key.pem'), '-out', join(tmp, 'cert.pem')], { stdio: 'ignore' });
 execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=15:d=90', '-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '2500k', '-minrate', '2500k', '-maxrate', '2500k', '-g', '30', join(tmp, 'v.webm')]);
 const video = readFileSync(join(tmp, 'v.webm'));
+// A second film, a little longer, so that the two are different files.
+const video2 = Buffer.concat([video, Buffer.alloc(1000)]);
+const fileOf = (id) => (id === '43' ? video2 : video);
 
 let signed = 0;
 let dropAt;
 let refuse = false;
+/** Signed links up to this one are no longer honoured. */
+let expired = 0;
 const hits = [];
 const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: readFileSync(join(tmp, 'cert.pem')) }, (req, res) => {
   const url = new URL(req.url, `https://${req.headers.host}`);
   hits.push(`${url.hostname}${url.pathname}`);
   if (url.pathname.includes('/get_video/')) {
-    return res.writeHead(302, { Location: `${CDN}/remote_control.php?time=${++signed}&file=42`, 'Cache-Control': 'no-store' }).end();
+    return res.writeHead(302, { Location: `${CDN}/remote_control.php?time=${++signed}&file=${url.pathname.split('/')[2]}`, 'Cache-Control': 'no-store' }).end();
   }
   if (url.pathname === '/remote_control.php') {
     // Only the extension's own requests: the player's carry a Referer.
     const own = !req.headers.referer;
-    if (own && refuse) return res.writeHead(403).end();
+    const video = fileOf(url.searchParams.get('file'));
+    if (own && (refuse || Number(url.searchParams.get('time')) <= expired)) return res.writeHead(403).end();
     const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
     const from = m ? Number(m[1]) : 0;
     const to = m?.[2] ? Number(m[2]) : video.length - 1;
@@ -52,9 +58,20 @@ const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: rea
     }
     return res.end(video.subarray(from, to + 1));
   }
+  if (url.pathname === '/subs/en.vtt') {
+    res.writeHead(200, { 'Content-Type': 'text/vtt' });
+    return res.end('WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n');
+  }
+  if (url.pathname === '/fr/videos/') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    const tile = (slug) => `<a href="/fr/videos/${slug}/"><img alt="" width="220" height="124" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>`;
+    return res.end(`<!doctype html><title>Liste</title>${['a-walk-in-the-hills', 'a-swim-in-the-lake', 'a-ride-in-the-woods'].map(tile).join(' ')}<a href="/fr/about">About</a>`);
+  }
   if (url.pathname.startsWith('/fr/videos/')) {
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    return res.end('<!doctype html><title>Une promenade</title><video id="v" src="/get_video/42/" width="640" height="360" muted preload="metadata" controls></video>');
+    const id = url.pathname.includes('lake') ? 43 : 42;
+    return res.end(`<!doctype html><title>Une promenade</title><video id="v" src="/get_video/${id}/" width="640" height="360" muted preload="metadata" controls>
+      <track kind="subtitles" srclang="en" src="/subs/en.vtt"></video>`);
   }
   res.writeHead(404).end();
 });
@@ -90,12 +107,13 @@ try {
     let n = 0;
     globalThis.__prism.native.request = async (msg) => {
       __asked.push({ ...msg, data: msg.data?.length });
+      if (msg.type === 'subtitles') return { ok: true };
       if (msg.type === 'video') return { ok: true, accepted: false, browserOnly: true };
       if (msg.type !== 'browserMedia') return { ok: true };
       if (msg.action === 'begin') {
         const session = `s${++n}`;
-        __files[session] = { bytes: 0 };
-        return { ok: true, session };
+        __files[session] = { bytes: 0, title: msg.title, unattended: !!msg.unattended };
+        return { ok: true, session, resumable: !!globalThis.__resumable && msg.resumable };
       }
       const f = __files[msg.session];
       if (msg.action === 'data') {
@@ -105,17 +123,18 @@ try {
       }
       if (msg.action === 'finish') f.done = true;
       if (msg.action === 'abort') f.aborted = true;
-      return { ok: true, ready: true };
+      return { ok: true, ready: true, offset: f.bytes, state: f.done ? 'saved' : 'working' };
     };
   });
-  const asked = () => sw.evaluate(() => __asked.splice(0).filter((m) => ['video', 'browserMedia', 'batch', 'download'].includes(m.type)));
+  const asked = () => sw.evaluate(() => __asked.splice(0).filter((m) => ['video', 'browserMedia', 'batch', 'download', 'subtitles'].includes(m.type)));
   const files = () => sw.evaluate(() => Object.values(__files));
   const until = async (fn, what, ms = 15000) => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await fn()) return;
     throw new Error(`timed out: ${what}`);
   };
-  const settled = () => until(async () => (await files()).every((f) => f.done || f.aborted), 'transfers to end');
-  const forget = () => sw.evaluate(() => chrome.storage.local.remove(['prism.sent', 'prism.routes']));
+  const settled = () => until(async () => (await files()).every((f) => f.done || f.aborted) &&
+    !(await sw.evaluate(() => __prism.assistJobs().some((j) => j.state !== 'failed'))), 'transfers to end');
+  const forget = () => sw.evaluate(() => chrome.storage.local.remove(['prism.sent', 'prism.routes', 'prism.files']));
   const page = await context.newPage();
   await page.goto(PAGE);
   const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ url: 'https://watch.player.test/*' }))[0].id);
@@ -264,6 +283,89 @@ try {
     await page.close({ runBeforeUnload: true });
     await until(() => page.isClosed(), 'the tab to close without a question');
     assert.equal(asks, 2);
+  });
+
+  // From here on the app is one that can wait for its browser.
+  await sw.evaluate(() => { globalThis.__resumable = true; __asked.length = 0; });
+  await forget();
+  const page2 = await context.newPage();
+  await page2.goto(PAGE);
+  await page2.waitForFunction(() => document.getElementById('v').readyState >= 1);
+  const tab2 = await sw.evaluate(async () => (await chrome.tabs.query({ url: 'https://watch.player.test/*' }))[0].id);
+  const popupUrl = `chrome-extension://${new URL(sw.url()).host}/popup.html?tabId=${tab2}`;
+  const right = () => sw.evaluate(async ([id, srcUrl, pageUrl]) => {
+    await __prism.handleMenuClick({ menuItemId: 'prism-link', mediaType: 'video', srcUrl, pageUrl, frameId: 0 }, await chrome.tabs.get(id));
+  }, [tab2, `${SITE}/get_video/42/`, PAGE]);
+
+  await step('pause, a refused link, and on with a fresh one from the same byte', async () => {
+    await sw.evaluate(() => { __blockDelay = 40; });
+    const before = (await files()).length;
+    await right();
+    const popup = await context.newPage();
+    await popup.goto(popupUrl);
+    const row = popup.locator('.job');
+    await row.locator('[data-act=job-pause]').click();
+    await row.locator('[data-act=job-retry]').waitFor();
+    await sleep(300);
+    const kept = (await files())[before].bytes;
+    assert.ok(kept > 0 && kept < video.length, `paused at ${kept}`);
+    await sleep(500);
+    assert.equal((await files())[before].bytes, kept, 'it went on while paused');
+    if (process.env.PRISM_E2E_SHOT) await popup.screenshot({ path: process.env.PRISM_E2E_SHOT });
+    expired = signed;
+    await sw.evaluate(() => { __blockDelay = 0; });
+    await row.locator('[data-act=job-retry]').click();
+    await settled();
+    await until(async () => (await row.count()) === 0, 'the row to go');
+    assert.equal((await files()).length, before + 1, 'it started over');
+    assert.equal((await files())[before].bytes, video.length);
+    assert.equal(context.pages().filter((p) => p.url() === PAGE).length, 1, 'a window was opened for it');
+    await popup.close();
+    const subs = (await asked()).find((m) => m.type === 'subtitles');
+    assert.equal(subs?.files[0]?.lang, 'en');
+    return `paused at ${Math.round((kept / video.length) * 100)}%`;
+  });
+
+  await step('the same file from another page asks first', async () => {
+    const before = (await files()).length;
+    await page2.goto(`${SITE}/fr/videos/a-ride-in-the-woods/`);
+    await page2.waitForFunction(() => document.getElementById('v').readyState >= 1);
+    const again = () => sw.evaluate(async ([id, srcUrl]) => {
+      const tab = await chrome.tabs.get(id);
+      await __prism.handleMenuClick({ menuItemId: 'prism-link', mediaType: 'video', srcUrl, pageUrl: tab.url, frameId: 0 }, tab);
+    }, [tab2, `${SITE}/get_video/42/`]).catch((e) => e.message);
+    await again();
+    await sleep(700);
+    assert.equal((await files()).length, before);
+    await again();
+    await until(async () => (await files()).length === before + 1, 'the second attempt to start');
+    await settled();
+    await forget();
+  });
+
+  await step('videos ticked on a list page are downloaded one after another', async () => {
+    const before = (await files()).length;
+    await page2.goto(`${SITE}/fr/videos/`);
+    const popup = await context.newPage();
+    await popup.goto(popupUrl);
+    await popup.locator('[data-act=pick]').click();
+    await page2.bringToFront();
+    const bar = page2.locator('[data-prism-picker] .bar');
+    await bar.waitFor();
+    assert.equal(await page2.locator('[data-prism-picker] .mark').count(), 3);
+    await page2.locator('a').nth(0).click();
+    await page2.locator('a').nth(1).click();
+    assert.equal(page2.url(), `${SITE}/fr/videos/`, 'a tick followed the link');
+    if (process.env.PRISM_E2E_SHOT) await page2.screenshot({ path: process.env.PRISM_E2E_SHOT.replace('.png', '-list.png') });
+    await bar.locator('.add').click();
+    await until(async () => (await files()).length === before + 2, 'both downloads', 60000);
+    await settled();
+    const [a, b] = (await files()).slice(before);
+    assert.deepEqual([a.bytes, b.bytes], [video.length, video2.length]);
+    assert.ok(a.unattended && b.unattended);
+    await sleep(500);
+    assert.equal(context.pages().filter((p) => /in-the/.test(p.url())).length, 0, 'a window stayed open');
+    return `${a.title} · ${b.title}`;
   });
 } finally {
   await context?.close();
