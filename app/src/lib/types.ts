@@ -419,6 +419,8 @@ export interface Settings {
     remuxTs?: boolean;
     remuxMkv?: boolean;
     removeAfterRemux?: boolean;
+    /** A finished video that can't be played counts as failed. */
+    checkPlayback?: boolean;
     audioFormat: string;
     embedSubtitles: boolean;
     /** Also keep the subtitles as files next to the video (#108). */

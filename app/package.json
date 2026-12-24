@@ -1,7 +1,7 @@
 {
   "name": "prism-app",
   "private": true,
-  "version": "1.4.4-assist.2",
+  "version": "1.4.4-assist.3",
   "type": "module",
   "scripts": {
     "dev": "vite",

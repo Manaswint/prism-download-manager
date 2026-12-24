@@ -874,6 +874,8 @@ pub struct Video {
     pub remux_mkv: bool,
     /// ...and the original is deleted once the MP4 is checked.
     pub remove_after_remux: bool,
+    /// A finished video that can't be played counts as failed.
+    pub check_playback: bool,
     pub audio_format: String,
     pub embed_subtitles: bool,
     /// Also keep the subtitles as files next to the video (`.srt`/`.vtt`, #108).
@@ -912,6 +914,7 @@ impl Default for Video {
             remux_ts: true,
             remux_mkv: true,
             remove_after_remux: false,
+            check_playback: true,
             audio_format: "m4a".into(),
             embed_subtitles: false,
             write_subtitles: false,

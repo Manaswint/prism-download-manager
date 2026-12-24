@@ -12,9 +12,11 @@ mod extract;
 mod grab;
 mod jobs;
 mod peek;
+mod playback;
 mod queues;
 mod received;
 mod remux;
+mod subtitles;
 mod watch;
 
 pub(crate) use capture::wildcard;
@@ -158,6 +160,8 @@ pub(crate) struct Inner {
     pub ext_install_type: Mutex<Option<String>>,
     /// The Tools' jobs (convert, make smaller, ZIP).
     pub media: crate::media::MediaJobs,
+    /// Subtitles the browser found for downloads that aren't finished yet.
+    pub subtitles: Mutex<Vec<subtitles::Waiting>>,
 }
 
 /// Cheap, cloneable handle to the application core.
@@ -290,6 +294,7 @@ impl Core {
             ext_version: Mutex::new(ext_version),
             ext_install_type: Mutex::new(ext_install_type),
             media: Default::default(),
+            subtitles: Default::default(),
         }));
         core.apply_runtime_settings();
         core.spawn_background(outcome_rx);
@@ -1207,9 +1212,13 @@ impl Core {
         let core = self.clone();
         tokio::spawn(async move {
             while let Some(outcome) = outcomes.recv().await {
-                // A large remux must not delay unrelated job outcomes.
+                // A large remux or a playback check must not delay unrelated job outcomes.
                 if let jobs::JobResult::Completed { path, .. } = &outcome.result
-                    && remux::format(path, &core.0.state.lock().settings.video).is_some()
+                    && {
+                        let video = &core.0.state.lock().settings.video;
+                        remux::format(path, video).is_some()
+                            || playback::format(path, video).is_some()
+                    }
                 {
                     let worker = core.clone();
                     tokio::spawn(async move { worker.handle_outcome(outcome).await });
@@ -1383,7 +1392,7 @@ impl Core {
                         break;
                     }
                 }
-                let error = match &scan {
+                let mut error = match &scan {
                     crate::antivirus::ScanResult::Infected { detail } => {
                         Some(format!("Antivirus: threat detected\n{detail}"))
                     }
@@ -1397,10 +1406,14 @@ impl Core {
                 } else {
                     None
                 };
+                let path = converted.as_ref().map_or(path, |r| r.path.clone());
+                // The conversion has checked every packet already.
+                if error.is_none() && converted.is_none() {
+                    error = self.check_playback(&id, &path).await;
+                }
                 if self.started_again(&id, outcome.serial) {
                     return;
                 }
-                let path = converted.as_ref().map_or(path, |r| r.path.clone());
                 let item = self.with_item(&id, |i| {
                     if let Some(remux) = &converted {
                         i.file_name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -1449,6 +1462,7 @@ impl Core {
                         if let Some(result) = &converted {
                             self.cleanup_remux(&id, result);
                         }
+                        self.save_subtitles(&item);
                         // Settings › Statistics.
                         if let Err(e) = self.0.db.add_stats(&[crate::stats::StatEntry::of(&item)]) {
                             tracing::warn!("statistics: {e}");

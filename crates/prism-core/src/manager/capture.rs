@@ -1793,7 +1793,9 @@ impl Core {
                             _ => return invalid(),
                         };
                         let size = msg.get("size").and_then(|v| v.as_u64());
-                        let Some(id) = bridge::start(&mime, size) else {
+                        let flag = |key: &str| msg.get(key).and_then(|v| v.as_bool()) == Some(true);
+                        let resumable = flag("resumable") && size.is_some();
+                        let Some(id) = bridge::start(&mime, size, resumable) else {
                             return invalid();
                         };
                         let url = bridge::address(&id, ext);
@@ -1802,6 +1804,20 @@ impl Core {
                         let n=NewItem{url:url.clone(),file_name:Some(name.clone()),kind:Some(ItemKind::Http),size,
                             description:"Browser assist · Start now and keep the browser open. To restart, select Browser assist again.".into(),
                             open_when_finished:Some(false),conflict:Some(ConflictAction::Rename),..Default::default()};
+                        // Queued in the browser, for the night or from a list: nobody is there to
+                        // confirm it now.
+                        if flag("unattended") {
+                            return match self.add_items(vec![n], StartMode::Now) {
+                                Ok(items) => {
+                                    serde_json::json!({"ok":true,"session":id,"resumable":resumable,
+                                    "downloadId":items.first().map(|i| i.id.clone())})
+                                }
+                                Err(e) => {
+                                    bridge::cancel(&id);
+                                    fail("browser_media", e.to_string())
+                                }
+                            };
+                        }
                         let probe = jobs::ProbeResult {
                             final_url: url,
                             file_name: name,
@@ -1811,12 +1827,36 @@ impl Core {
                         };
                         let info =
                             self.capture_probed(n, CaptureSource::Browser, Some(Ok(probe)), None);
-                        serde_json::json!({"ok":true,"session":id,"downloadId":info.id})
+                        serde_json::json!({"ok":true,"session":id,"resumable":resumable,"downloadId":info.id})
                     }
                     Some("ready") => match bridge::ready(&sid) {
-                        Some(ready) => serde_json::json!({"ok":true,"ready":ready}),
+                        Some((ready, offset)) => {
+                            serde_json::json!({"ok":true,"ready":ready,"offset":offset})
+                        }
                         None => invalid(),
                     },
+                    // After the last block: whether the file was saved and plays.
+                    Some("result") => {
+                        let item = (!sid.is_empty())
+                            .then(|| {
+                                let st = self.0.state.lock();
+                                st.items
+                                    .values()
+                                    .find(|i| bridge::session_of(&i.url) == Some(&sid))
+                                    .cloned()
+                            })
+                            .flatten();
+                        match item {
+                            Some(i) if i.status == Status::Completed => {
+                                serde_json::json!({"ok":true,"state":"saved"})
+                            }
+                            Some(i) if i.status == Status::Failed => serde_json::json!({
+                                "ok":true,"state":"failed","damaged":super::playback::is_damaged(&i),"error":i.error
+                            }),
+                            Some(_) => serde_json::json!({"ok":true,"state":"working"}),
+                            None => serde_json::json!({"ok":true,"state":"gone"}),
+                        }
+                    }
                     Some("abort") => {
                         bridge::cancel(&sid);
                         serde_json::json!({"ok":true})
@@ -1840,6 +1880,21 @@ impl Core {
                         }
                     }
                     _ => invalid(),
+                }
+            }
+            // Subtitles the page's player offers, for a download that was just handed over.
+            "subtitles" => {
+                let files = msg
+                    .get("files")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                match s("session").or_else(|| s("url")) {
+                    Some(key) => {
+                        self.keep_subtitles(key, files);
+                        serde_json::json!({"ok": true})
+                    }
+                    None => fail("bad_request", "missing url".into()),
                 }
             }
             "hello" => {
@@ -3412,6 +3467,9 @@ mod file_name_tests {
             .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let core = core_in(tmp.path()).await;
+        // The test server's files are only called videos.
+        core.update_settings(&json!({"video": {"checkPlayback": false}}))
+            .unwrap();
         let dl = tmp.path().join("dl");
         let cd = "attachment%3B%20filename%3D%22Real%20name.mkv%22";
         let short = server.url(&format!("/file/a1b2c3d4?size=2000&cd={cd}"));
@@ -3764,7 +3822,7 @@ mod file_name_tests {
         );
         let reply = begin("video/mp4").await;
         let sid = reply["session"].as_str().unwrap();
-        assert_eq!(prism_engine::browser_media::ready(sid), Some(false));
+        assert_eq!(prism_engine::browser_media::ready(sid), Some((false, 0)));
         let item = core
             .confirm_capture(CaptureDecision {
                 id: reply["downloadId"].as_str().unwrap().into(),
@@ -3775,7 +3833,7 @@ mod file_name_tests {
             .unwrap();
         let path = item.path();
         tokio::time::timeout(Duration::from_secs(10),async{
-            while prism_engine::browser_media::ready(sid)!=Some(true){tokio::time::sleep(Duration::from_millis(20)).await;}
+            while prism_engine::browser_media::ready(sid)!=Some((true,0)){tokio::time::sleep(Duration::from_millis(20)).await;}
             let send=|offset:u64,data:&str|core.handle_message(json!({"type":"browserMedia","action":"data","session":sid,"offset":offset,"data":data}));
             assert_eq!(send(2,"YWJj").await["ok"],false);
             assert_eq!(send(0,"YWJj").await["ok"],true);
@@ -3784,6 +3842,65 @@ mod file_name_tests {
             while !path.exists(){tokio::time::sleep(Duration::from_millis(20)).await;}
         }).await.unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
+        core.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unattended_browser_download_waits_for_its_browser_and_gets_its_subtitles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core_in(tmp.path()).await;
+        core.update_settings(&json!({"video": {"checkPlayback": false}}))
+            .unwrap();
+        let ask = async |action: &str, sid: &str, more: serde_json::Value| {
+            let mut m = json!({"type":"browserMedia","action":action,"session":sid});
+            m.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            core.handle_message(m).await
+        };
+        let begun = ask("begin", "", json!({"mime":"video/mp4","size":6,"pageUrl":"https://example.org/w","title":"Sample","resumable":true,"unattended":true})).await;
+        assert_eq!(begun["resumable"], true);
+        let sid = begun["session"].as_str().unwrap();
+        let item = core.item(begun["downloadId"].as_str().unwrap()).unwrap();
+        core.handle_message(json!({"type":"subtitles","session":sid,"files":[
+            {"lang":"en","ext":"vtt","text":"WEBVTT\n"}, {"lang":"../x","ext":"vtt","text":"no"}, {"lang":"de","ext":"sh","text":"no"}]}))
+        .await;
+        let wait = async |action: &str, key: &str, value: serde_json::Value| {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let r = ask(action, sid, json!({})).await;
+                    if r[key] == value {
+                        return r;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap()
+        };
+        wait("ready", "ready", json!(true)).await;
+        ask("data", sid, json!({"offset":0,"data":"YWJj"})).await;
+        // The browser that comes back asks where to go on.
+        assert_eq!(wait("ready", "ready", json!(true)).await["offset"], 3);
+        assert_eq!(ask("result", sid, json!({})).await["state"], "working");
+        ask("data", sid, json!({"offset":3,"data":"ZGVm"})).await;
+        ask("finish", sid, json!({"offset":6})).await;
+        wait("result", "state", json!("saved")).await;
+        let path = core.item(&item.id).unwrap().path();
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcdef");
+        let subtitles = path.with_extension("en.vtt");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !subtitles.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            2
+        );
+        assert_eq!(ask("result", "", json!({})).await["state"], "gone");
         core.shutdown().await;
     }
 

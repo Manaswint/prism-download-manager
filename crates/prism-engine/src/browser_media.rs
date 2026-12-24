@@ -20,15 +20,39 @@ struct Session {
     offset: u64,
     busy: bool,
     mime: String,
+    /// The browser may pause, or close and come back: the stream waits instead of failing.
+    resumable: bool,
+}
+/// How long a stream waits for the browser's next block.
+const WAIT: Duration = Duration::from_secs(90);
+const RESUMABLE_WAIT: Duration = Duration::from_secs(12 * 3600);
+
+/// Lets go of a session whose request was dropped halfway: that block never arrived.
+struct Busy<'a>(&'a str);
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        if let Some(s) = SESSIONS.lock().unwrap().get_mut(self.0) {
+            s.busy = false;
+        }
+    }
 }
 static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> = LazyLock::new(Default::default);
 fn sessions() -> std::sync::MutexGuard<'static, HashMap<String, Session>> {
     let mut map = SESSIONS.lock().unwrap();
-    map.retain(|_, s| !s.tx.is_closed() && s.touched.elapsed() < Duration::from_secs(180));
+    map.retain(|_, s| {
+        // One that Prism hasn't opened yet waits for a dialog, not for the browser.
+        let keep = if s.resumable && s.rx.is_none() {
+            RESUMABLE_WAIT
+        } else {
+            Duration::from_secs(180)
+        };
+        !s.tx.is_closed() && s.touched.elapsed() < keep
+    });
     map
 }
-/// Reserve an in-memory stream for one confirmed download.
-pub fn start(mime: &str, size: Option<u64>) -> Option<String> {
+/// Reserve an in-memory stream for one confirmed download. A `resumable` one needs a known size:
+/// nothing else would tell a finished file from an interrupted one.
+pub fn start(mime: &str, size: Option<u64>, resumable: bool) -> Option<String> {
     let mut map = sessions();
     if map.len() >= 16 || size == Some(0) {
         return None;
@@ -45,6 +69,7 @@ pub fn start(mime: &str, size: Option<u64>) -> Option<String> {
             offset: 0,
             busy: false,
             mime: mime.into(),
+            resumable: resumable && size.is_some(),
         },
     );
     Some(id)
@@ -57,18 +82,23 @@ pub fn address(id: &str, ext: &str) -> String {
 pub fn cancel(id: &str) {
     sessions().remove(id);
 }
+/// The session an [`address`] belongs to.
+pub fn session_of(url: &str) -> Option<&str> {
+    url.strip_prefix("https://browser-media.invalid/")?
+        .split('/')
+        .next()
+}
 /// Discard a dismissed dialog.
 pub fn dismiss(url: &str) {
-    if let Some(id) = url
-        .strip_prefix("https://browser-media.invalid/")
-        .and_then(|s| s.split('/').next())
-    {
+    if let Some(id) = session_of(url) {
         cancel(id)
     }
 }
-/// Whether Prism has opened the stream.
-pub fn ready(id: &str) -> Option<bool> {
-    Some(sessions().get(id)?.rx.is_none())
+/// Whether Prism has opened the stream and can take the next block, and where that block starts.
+pub fn ready(id: &str) -> Option<(bool, u64)> {
+    let map = sessions();
+    let s = map.get(id)?;
+    Some((s.rx.is_none() && !s.busy, s.offset))
 }
 /// Accept one ordered block. A missing block is an explicit end marker.
 pub async fn push(id: &str, offset: u64, data: Option<&str>) -> Option<()> {
@@ -94,7 +124,10 @@ pub async fn push(id: &str, offset: u64, data: Option<&str>) -> Option<()> {
         s.busy = true;
         s.tx.clone()
     };
+    let busy = Busy(id);
     let sent = tokio::time::timeout(Duration::from_secs(12), tx.send(chunk)).await;
+    // Nothing waits from here on, so the block counts exactly once.
+    std::mem::forget(busy);
     let mut map = SESSIONS.lock().unwrap();
     if !matches!(sent, Ok(Ok(()))) {
         map.remove(id);
@@ -114,15 +147,16 @@ pub(crate) fn matches(url: &Url) -> bool {
 }
 pub(crate) fn response(url: &Url) -> Option<reqwest::Response> {
     let id = url.path_segments()?.next()?;
-    let (rx, mime, size) = {
+    let (rx, mime, size, wait) = {
         let mut map = sessions();
         let s = map.get_mut(id)?;
         s.touched = Instant::now();
-        (s.rx.take()?, s.mime.clone(), s.size)
+        let wait = if s.resumable { RESUMABLE_WAIT } else { WAIT };
+        (s.rx.take()?, s.mime.clone(), s.size, wait)
     };
-    let stream = futures_util::stream::unfold(Some(rx), |state| async move {
+    let stream = futures_util::stream::unfold(Some(rx), move |state| async move {
         let mut rx = state?;
-        match tokio::time::timeout(Duration::from_secs(90), rx.recv()).await {
+        match tokio::time::timeout(wait, rx.recv()).await {
             Ok(Some(Some(bytes))) => Some((Ok(bytes), Some(rx))),
             Ok(Some(None)) => None,
             _ => Some((
