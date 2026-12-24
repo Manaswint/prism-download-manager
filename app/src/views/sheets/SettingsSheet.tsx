@@ -1412,6 +1412,12 @@ function Models({ s }: { s: Settings }) {
 }
 
 function Video({ s }: { s: Settings }) {
+  const ts = !!s.video.remuxToMp4 && (s.video.remuxTs ?? true);
+  const mkv = !!s.video.remuxToMp4 && (s.video.remuxMkv ?? true);
+  const setRemux = (remuxTs: boolean, remuxMkv: boolean) => {
+    const remuxToMp4 = remuxTs || remuxMkv;
+    return save({ video: { remuxToMp4, remuxTs, remuxMkv, ...(!remuxToMp4 && { removeAfterRemux: false }) } });
+  };
   const [tools, setTools] = useState<ToolStatus | null>(null);
   const [busy, setBusy] = useState<"" | "ensure" | "update">("");
   useEffect(() => {
@@ -1479,7 +1485,8 @@ function Video({ s }: { s: Settings }) {
         <Row title={t("Container")}>
           <Segmented size="sm" label={t("Container")} value={s.video.container} onChange={(v) => save({ video: { container: v } })} options={["mp4", "mkv", "webm"].map((c) => ({ value: c, label: c.toUpperCase() }))} />
         </Row>
-        <Toggle title={t("Save {format} downloads as MP4", { format: "TS, MKV" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={s.video.remuxToMp4 ?? false} onChange={(v) => save({ video: { remuxToMp4: v, ...(!v && { removeAfterRemux: false }) } })} />
+        <Toggle title={t("Save {format} downloads as MP4", { format: "TS" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={ts} onChange={(v) => setRemux(v, mkv)} />
+        <Toggle title={t("Save {format} downloads as MP4", { format: "MKV" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={mkv} onChange={(v) => setRemux(ts, v)} />
         {s.video.remuxToMp4 && (
           <Toggle title={t("Permanently delete the original after verifying the MP4")} value={s.video.removeAfterRemux ?? false} onChange={(v) => save({ video: { removeAfterRemux: v } })} />
         )}

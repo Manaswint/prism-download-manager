@@ -371,7 +371,10 @@ async fn handle(
     let parts: Vec<&str> = path.trim_start_matches('/').splitn(2, '/').collect();
     let (head, rest) = (parts[0], parts.get(1).copied().unwrap_or(""));
     match head {
-        "file" | "" => file_route(&state, &conn, &req, rest, &query, &uri).await,
+        "full-only" if req.headers().contains_key(header::RANGE) => {
+            status(StatusCode::FORBIDDEN, "partial requests forbidden")
+        }
+        "file" | "" | "full-only" => file_route(&state, &conn, &req, rest, &query, &uri).await,
         "expiring" => {
             let mut opts = state.config.file_defaults.clone();
             if let Err(e) = opts.apply_query(&query) {
@@ -401,7 +404,19 @@ async fn handle(
                 None => status(StatusCode::BAD_REQUEST, "bad status code"),
             }
         }
-        "challenge" => challenge(),
+        "challenge" => {
+            // `?wait=<ms>`: a check that takes its time.
+            if let Some(ms) = query.get("wait").and_then(|w| w.parse().ok()) {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+            }
+            challenge()
+        }
+        "cdn-challenge" => {
+            let mut r = status(StatusCode::FORBIDDEN, "browser verification");
+            r.headers_mut()
+                .insert("cdn-challenge", HeaderValue::from_static("true"));
+            r
+        }
         "hls" => hls_route(&state, &req, rest),
         "dash" => dash_route(&state, &req, rest),
         _ => status(StatusCode::NOT_FOUND, "not found"),

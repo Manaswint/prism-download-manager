@@ -14,8 +14,8 @@ use tokio::process::Command;
 
 pub(super) fn format(path: &Path, video: &Video) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "ts" if video.remux_to_mp4 => Some("mpegts"),
-        "mkv" if video.remux_to_mp4 => Some("matroska"),
+        "ts" if video.remux_to_mp4 && video.remux_ts => Some("mpegts"),
+        "mkv" if video.remux_to_mp4 && video.remux_mkv => Some("matroska"),
         _ => None,
     }
 }
@@ -299,6 +299,13 @@ mod tests {
         v.remux_to_mp4 = true;
         assert_eq!(format(Path::new("a.TS"), &v), Some("mpegts"));
         assert_eq!(format(Path::new("a.MKV"), &v), Some("matroska"));
+        v.remux_ts = false;
+        assert_eq!(format(Path::new("a.ts"), &v), None);
+        assert_eq!(format(Path::new("a.mkv"), &v), Some("matroska"));
+        v.remux_ts = true;
+        v.remux_mkv = false;
+        assert_eq!(format(Path::new("a.ts"), &v), Some("mpegts"));
+        assert_eq!(format(Path::new("a.mkv"), &v), None);
         for f in ["a.ts.part", "a.mp4", "a.avi", "a.webm"] {
             assert_eq!(format(Path::new(f), &v), None);
         }

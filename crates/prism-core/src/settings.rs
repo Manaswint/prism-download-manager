@@ -870,6 +870,8 @@ pub struct Video {
     pub container: String,
     /// Finished `.ts` and `.mkv` files become `.mp4`, without encoding again (#437).
     pub remux_to_mp4: bool,
+    pub remux_ts: bool,
+    pub remux_mkv: bool,
     /// ...and the original is deleted once the MP4 is checked.
     pub remove_after_remux: bool,
     pub audio_format: String,
@@ -907,6 +909,8 @@ impl Default for Video {
             preferred_codec: String::new(),
             container: "mp4".into(),
             remux_to_mp4: false,
+            remux_ts: true,
+            remux_mkv: true,
             remove_after_remux: false,
             audio_format: "m4a".into(),
             embed_subtitles: false,

@@ -4776,7 +4776,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prism-app"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4813,7 +4813,7 @@ dependencies = [
 
 [[package]]
 name = "prism-core"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4863,7 +4863,7 @@ dependencies = [
 
 [[package]]
 name = "prism-engine"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -4875,6 +4875,7 @@ dependencies = [
  "flate2",
  "fs4",
  "futures-util",
+ "http",
  "http-auth",
  "libunftp",
  "m3u8-rs",
@@ -4907,7 +4908,7 @@ dependencies = [
 
 [[package]]
 name = "prism-native-host"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -4922,7 +4923,7 @@ dependencies = [
 
 [[package]]
 name = "prism-send"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4955,7 +4956,7 @@ dependencies = [
 
 [[package]]
 name = "prism-testserver"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
@@ -4976,7 +4977,7 @@ dependencies = [
 
 [[package]]
 name = "prism-torrent"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -4991,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "prism-video"
-version = "1.4.4"
+version = "1.4.4-assist.2"
 dependencies = [
  "bytes",
  "chrono",

@@ -204,6 +204,13 @@ impl HttpFetcher {
         range: Option<(u64, Option<u64>)>,
         if_range: Option<&str>,
     ) -> Result<reqwest::Response, FetchError> {
+        if crate::browser_media::matches(url) {
+            return crate::browser_media::response(url).ok_or_else(|| {
+                FetchError::fatal(EngineError::network(
+                    "Browser session ended. Select Browser assist again",
+                ))
+            });
+        }
         let Some((w0, w1)) = self.ctx.window else {
             return self.send_raw(url, range, if_range).await;
         };
@@ -425,7 +432,13 @@ impl HttpFetcher {
                         .get(header::CONTENT_ENCODING)
                         .and_then(|v| v.to_str().ok())
                         .is_some_and(|v| !v.eq_ignore_ascii_case("identity"));
-                    let size = if encoded { None } else { resp.content_length() };
+                    let size = if crate::browser_media::matches(&url) {
+                        header_string(&headers, header::CONTENT_LENGTH).and_then(|h| h.parse().ok())
+                    } else if encoded {
+                        None
+                    } else {
+                        resp.content_length()
+                    };
                     if self.ctx.expect_file && is_web_page(&headers, size) {
                         return Err(FetchError::fatal(EngineError::WebPage));
                     }
@@ -442,6 +455,9 @@ impl HttpFetcher {
                         content_md5: None,
                     });
                 }
+                // Some hosts allow full GETs but forbid byte ranges. Try once without
+                // Range, preserving the original error if access is still forbidden.
+                403 if use_ranges => use_ranges = false,
                 416 if use_ranges => {
                     if header_string(&headers, header::CONTENT_RANGE)
                         .and_then(|v| parse_unsatisfied_range(&v))
@@ -693,13 +709,16 @@ impl RangeFetcher for HttpFetcher {
     }
 }
 
-/// Cloudflare's bot check ("Just a moment..."): a challenge only a real browser passes, so
-/// retrying (or another connection) can't help.
+/// Browser challenges cannot be resolved by retrying without a Range header.
 pub(crate) fn is_browser_check(headers: &header::HeaderMap) -> bool {
-    headers
-        .get("cf-mitigated")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge"))
+    [("cf-mitigated", "challenge"), ("cdn-challenge", "true")]
+        .iter()
+        .any(|&(name, expected)| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case(expected))
+        })
 }
 
 /// A small HTML answer (an error or check page). Big ones are left alone: a large file sent with

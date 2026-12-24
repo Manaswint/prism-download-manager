@@ -416,6 +416,8 @@ export interface Settings {
     container: string;
     /** Finished .ts and .mkv files become .mp4, without encoding again (#437). */
     remuxToMp4?: boolean;
+    remuxTs?: boolean;
+    remuxMkv?: boolean;
     removeAfterRemux?: boolean;
     audioFormat: string;
     embedSubtitles: boolean;
