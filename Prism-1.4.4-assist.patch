@@ -1,0 +1,1763 @@
+From 76534fbca752676303fe0655f39c55bab863ea34 Mon Sep 17 00:00:00 2001
+From: Manaswint <Manaswint@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:59:07 +0400
+Subject: [PATCH] Combine browser-assisted media downloads, title handling,
+ range recovery and separate TS/MKV preferences on Prism 1.4.4
+
+---
+ Cargo.lock                               |  17 +-
+ Cargo.toml                               |   2 +-
+ app/package-lock.json                    |   4 +-
+ app/package.json                         |   2 +-
+ app/src-tauri/tauri.conf.json            |   2 +-
+ app/src/lib/types.ts                     |   2 +
+ app/src/views/sheets/SettingsSheet.tsx   |   9 +-
+ crates/prism-core/src/manager/capture.rs | 200 ++++++++++++++++++++++-
+ crates/prism-core/src/manager/remux.rs   |  11 +-
+ crates/prism-core/src/settings.rs        |   4 +
+ crates/prism-engine/Cargo.toml           |   1 +
+ crates/prism-engine/src/browser_media.rs | 148 +++++++++++++++++
+ crates/prism-engine/src/http/fetcher.rs  |  33 +++-
+ crates/prism-engine/src/lib.rs           |   1 +
+ crates/prism-engine/tests/http.rs        |  46 ++++++
+ crates/prism-testserver/src/server.rs    |  11 +-
+ extension/package-lock.json              |   4 +-
+ extension/package.json                   |   2 +-
+ extension/src/background/assist.ts       |  81 +++++++++
+ extension/src/background/capture.ts      |  11 +-
+ extension/src/background/index.ts        |   7 +-
+ extension/src/background/page-title.ts   |  12 ++
+ extension/src/background/sniffer.ts      |   3 +
+ extension/src/background/video.ts        |  59 +++++--
+ extension/src/content/index.ts           |   2 +
+ extension/src/content/page-title.ts      |  12 ++
+ extension/src/content/video-button.ts    |  44 +++--
+ extension/src/popup/popup.css            |   1 +
+ extension/src/popup/popup.ts             |  11 +-
+ extension/src/shared/media.ts            |  32 +++-
+ extension/src/shared/messages.ts         |   8 +-
+ extension/src/shared/protocol.ts         |   4 +
+ extension/src/shared/titles.ts           |  26 +++
+ extension/test/assist.test.ts            |  39 +++++
+ extension/test/media.test.ts             |  11 +-
+ extension/test/titles.test.ts            |  16 ++
+ extension/test/video-probes.test.ts      |  38 +++++
+ 37 files changed, 840 insertions(+), 76 deletions(-)
+ create mode 100644 crates/prism-engine/src/browser_media.rs
+ create mode 100644 extension/src/background/assist.ts
+ create mode 100644 extension/src/background/page-title.ts
+ create mode 100644 extension/src/content/page-title.ts
+ create mode 100644 extension/test/assist.test.ts
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 112e5a8..4ac1b14 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4776,7 +4776,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
+ 
+ [[package]]
+ name = "prism-app"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "anyhow",
+  "arboard",
+@@ -4813,7 +4813,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-core"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "anyhow",
+  "arboard",
+@@ -4863,7 +4863,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-engine"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "aes 0.8.4",
+  "base64 0.22.1",
+@@ -4875,6 +4875,7 @@ dependencies = [
+  "flate2",
+  "fs4",
+  "futures-util",
++ "http",
+  "http-auth",
+  "libunftp",
+  "m3u8-rs",
+@@ -4907,7 +4908,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-native-host"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "getrandom 0.4.3",
+  "serde",
+@@ -4922,7 +4923,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-send"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "anyhow",
+  "axum",
+@@ -4955,7 +4956,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-testserver"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "aes 0.8.4",
+  "base64 0.22.1",
+@@ -4976,7 +4977,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-torrent"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "anyhow",
+  "bytes",
+@@ -4991,7 +4992,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "prism-video"
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ dependencies = [
+  "bytes",
+  "chrono",
+diff --git a/Cargo.toml b/Cargo.toml
+index 8f7287c..b16ba6f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -14,7 +14,7 @@ members = [
+ exclude = ["vendor/drag", "vendor/unrar"]
+ 
+ [workspace.package]
+-version = "1.4.4"
++version = "1.4.4-assist.1"
+ edition = "2024"
+ license = "MIT"
+ authors = ["Prism contributors"]
+diff --git a/app/package-lock.json b/app/package-lock.json
+index c664580..da82651 100644
+--- a/app/package-lock.json
++++ b/app/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "prism-app",
+-  "version": "1.4.4",
++  "version": "1.4.4-assist.1",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "prism-app",
+-      "version": "1.4.4",
++      "version": "1.4.4-assist.1",
+       "dependencies": {
+         "@tanstack/react-virtual": "^3.14.19",
+         "@tauri-apps/api": "2.12",
+diff --git a/app/package.json b/app/package.json
+index 06fc8b7..2077a26 100644
+--- a/app/package.json
++++ b/app/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "prism-app",
+   "private": true,
+-  "version": "1.4.4",
++  "version": "1.4.4-assist.1",
+   "type": "module",
+   "scripts": {
+     "dev": "vite",
+diff --git a/app/src-tauri/tauri.conf.json b/app/src-tauri/tauri.conf.json
+index e804e6a..648c744 100644
+--- a/app/src-tauri/tauri.conf.json
++++ b/app/src-tauri/tauri.conf.json
+@@ -2,7 +2,7 @@
+   "$schema": "https://schema.tauri.app/config/2",
+   "productName": "Prism",
+   "mainBinaryName": "prism",
+-  "version": "1.4.4",
++  "version": "1.4.4-assist.1",
+   "identifier": "dev.prism.manager",
+   "build": {
+     "beforeDevCommand": "npm run dev",
+diff --git a/app/src/lib/types.ts b/app/src/lib/types.ts
+index 9121bdf..8d74bd6 100644
+--- a/app/src/lib/types.ts
++++ b/app/src/lib/types.ts
+@@ -416,6 +416,8 @@ export interface Settings {
+     container: string;
+     /** Finished .ts and .mkv files become .mp4, without encoding again (#437). */
+     remuxToMp4?: boolean;
++    remuxTs?: boolean;
++    remuxMkv?: boolean;
+     removeAfterRemux?: boolean;
+     audioFormat: string;
+     embedSubtitles: boolean;
+diff --git a/app/src/views/sheets/SettingsSheet.tsx b/app/src/views/sheets/SettingsSheet.tsx
+index e932e2f..f1b9000 100644
+--- a/app/src/views/sheets/SettingsSheet.tsx
++++ b/app/src/views/sheets/SettingsSheet.tsx
+@@ -1412,6 +1412,12 @@ function Models({ s }: { s: Settings }) {
+ }
+ 
+ function Video({ s }: { s: Settings }) {
++  const ts = !!s.video.remuxToMp4 && (s.video.remuxTs ?? true);
++  const mkv = !!s.video.remuxToMp4 && (s.video.remuxMkv ?? true);
++  const setRemux = (remuxTs: boolean, remuxMkv: boolean) => {
++    const remuxToMp4 = remuxTs || remuxMkv;
++    return save({ video: { remuxToMp4, remuxTs, remuxMkv, ...(!remuxToMp4 && { removeAfterRemux: false }) } });
++  };
+   const [tools, setTools] = useState<ToolStatus | null>(null);
+   const [busy, setBusy] = useState<"" | "ensure" | "update">("");
+   useEffect(() => {
+@@ -1479,7 +1485,8 @@ function Video({ s }: { s: Settings }) {
+         <Row title={t("Container")}>
+           <Segmented size="sm" label={t("Container")} value={s.video.container} onChange={(v) => save({ video: { container: v } })} options={["mp4", "mkv", "webm"].map((c) => ({ value: c, label: c.toUpperCase() }))} />
+         </Row>
+-        <Toggle title={t("Save {format} downloads as MP4", { format: "TS, MKV" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={s.video.remuxToMp4 ?? false} onChange={(v) => save({ video: { remuxToMp4: v, ...(!v && { removeAfterRemux: false }) } })} />
++        <Toggle title={t("Save {format} downloads as MP4", { format: "TS" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={ts} onChange={(v) => setRemux(v, mkv)} />
++        <Toggle title={t("Save {format} downloads as MP4", { format: "MKV" })} hint={t("Copy compatible tracks without re-encoding. Requires FFmpeg and FFprobe.")} value={mkv} onChange={(v) => setRemux(ts, v)} />
+         {s.video.remuxToMp4 && (
+           <Toggle title={t("Permanently delete the original after verifying the MP4")} value={s.video.removeAfterRemux ?? false} onChange={(v) => save({ video: { removeAfterRemux: v } })} />
+         )}
+diff --git a/crates/prism-core/src/manager/capture.rs b/crates/prism-core/src/manager/capture.rs
+index c0e64d0..8009d18 100644
+--- a/crates/prism-core/src/manager/capture.rs
++++ b/crates/prism-core/src/manager/capture.rs
+@@ -304,6 +304,18 @@ pub(crate) fn direct_stream_name(title: &str, url: &str, mime: Option<&str>) ->
+ 
+ /// Whether the server named the file (Content-Disposition), not Prism from its address.
+ fn server_named(probe: &jobs::ProbeResult, url: &str) -> bool {
++    // A media endpoint can supply a storage ID even when the player knows the title.
++    let stem = probe
++        .file_name
++        .rsplit_once('.')
++        .map_or(probe.file_name.as_str(), |(s, _)| s);
++    let id = stem.trim_matches('-');
++    if probe.file_name.eq_ignore_ascii_case("remote_control.php")
++        || (id.len() >= 5 && id.bytes().all(|b| b.is_ascii_digit()))
++        || (id.len() >= 16 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
++    {
++        return false;
++    }
+     let from_address = |u: &str| {
+         prism_engine::Url::parse(u)
+             .ok()
+@@ -745,7 +757,9 @@ impl Core {
+     }
+ 
+     pub fn cancel_capture(&self, id: &str) {
+-        self.0.state.lock().captures.remove(id);
++        if let Some(pending) = self.0.state.lock().captures.remove(id) {
++            prism_engine::browser_media::dismiss(&pending.item.url);
++        }
+     }
+ 
+     /// Accepts a pending capture with its suggested name and folder and starts it (used when
+@@ -1738,6 +1752,86 @@ impl Core {
+         let fail = |code: &str, message: String| serde_json::json!({"ok": false, "error": {"code": code, "message": message}});
+         let app = serde_json::json!({"name": "Prism", "version": crate::APP_VERSION});
+         match ty {
++            "browserMedia" => {
++                use prism_engine::browser_media as bridge;
++                let invalid = || {
++                    fail(
++                        "browser_media",
++                        "Browser transfer expired or invalid. Choose Browser assist again.".into(),
++                    )
++                };
++                let sid = s("session").unwrap_or_default();
++                match s("action").as_deref() {
++                    Some("begin") => {
++                        let Some(page) = s("pageUrl") else {
++                            return invalid();
++                        };
++                        if self.excluded_site(&[Some(&page)]) {
++                            return invalid();
++                        }
++                        let mime = s("mime").unwrap_or_default();
++                        let ext = match mime.as_str() {
++                            "video/mp4" => "mp4",
++                            "video/webm" => "webm",
++                            "video/quicktime" => "mov",
++                            "audio/mp4" => "m4a",
++                            "audio/mpeg" => "mp3",
++                            "audio/ogg" => "ogg",
++                            "audio/webm" => "webm",
++                            "audio/flac" => "flac",
++                            "audio/wav" => "wav",
++                            _ => return invalid(),
++                        };
++                        let size = msg.get("size").and_then(|v| v.as_u64());
++                        let Some(id) = bridge::start(&mime, size) else {
++                            return invalid();
++                        };
++                        let url = bridge::address(&id, ext);
++                        let name = typed_video_name(&s("title").unwrap_or_default(), ext)
++                            .unwrap_or_else(|| format!("Media.{ext}"));
++                        let n=NewItem{url:url.clone(),file_name:Some(name.clone()),kind:Some(ItemKind::Http),size,
++                            description:"Browser assist · Start now and keep the browser open. To restart, select Browser assist again.".into(),
++                            open_when_finished:Some(false),conflict:Some(ConflictAction::Rename),..Default::default()};
++                        let probe = jobs::ProbeResult {
++                            final_url: url,
++                            file_name: name,
++                            size,
++                            mime: Some(mime),
++                            resumable: false,
++                        };
++                        let info =
++                            self.capture_probed(n, CaptureSource::Browser, Some(Ok(probe)), None);
++                        serde_json::json!({"ok":true,"session":id,"downloadId":info.id})
++                    }
++                    Some("ready") => match bridge::ready(&sid) {
++                        Some(ready) => serde_json::json!({"ok":true,"ready":ready}),
++                        None => invalid(),
++                    },
++                    Some("abort") => {
++                        bridge::cancel(&sid);
++                        serde_json::json!({"ok":true})
++                    }
++                    Some(action @ ("data" | "finish")) => {
++                        let Some(offset) = msg.get("offset").and_then(|v| v.as_u64()) else {
++                            return invalid();
++                        };
++                        let data = if action == "data" {
++                            let Some(d) = msg.get("data").and_then(|v| v.as_str()) else {
++                                return invalid();
++                            };
++                            Some(d)
++                        } else {
++                            None
++                        };
++                        if bridge::push(&sid, offset, data).await.is_some() {
++                            serde_json::json!({"ok":true})
++                        } else {
++                            invalid()
++                        }
++                    }
++                    _ => invalid(),
++                }
++            }
+             "hello" => {
+                 if let Some(v) = s("version") {
+                     let kind = s("installType");
+@@ -2183,14 +2277,35 @@ impl Core {
+                     };
+                     // Same "Download File" dialog / `showCaptureDialog` setting as the formatId
+                     // path above, instead of always starting right away.
++                    // Only a single direct file selected from the popup can fall back.
++                    // Keep normal downloads on success, timeout or unrelated failure.
++                    let popup = direct
++                        && streams.len() == 1
++                        && self.session_allowed(&urls)
++                        && msg.get("popupAssist").and_then(|v| v.as_bool()) == Some(true)
++                        && msg.get("incognito").and_then(|v| v.as_bool()) == Some(false)
++                        && !self.excluded_site(&[Some(&page_url), Some(&n.url)]);
++                    let tried = if popup {
++                        self.try_link(&n, &settings).await
++                    } else {
++                        None
++                    };
++                    if matches!(&tried, Some(Err(f)) if f.browser_only) {
++                        return serde_json::json!({"ok": true, "accepted": false, "browserOnly": true});
++                    }
+                     let fallback = titled.filter(|_| direct);
+                     return if settings.general.show_capture_dialog {
+-                        let info = self.capture_probed(n, CaptureSource::Browser, None, fallback);
++                        let info = self.capture_probed(n, CaptureSource::Browser, tried, fallback);
+                         serde_json::json!({"ok": true, "accepted": true, "downloadId": info.id})
+                     } else {
+                         // No dialog to show the server's name in: ask the server first.
+                         if let Some(name) = fallback {
+-                            n.file_name = Some(match self.try_link(&n, &settings).await {
++                            let probe = if popup {
++                                tried
++                            } else {
++                                self.try_link(&n, &settings).await
++                            };
++                            n.file_name = Some(match probe {
+                                 Some(Ok(p)) if server_named(&p, &n.url) => {
+                                     super::sanitize_name(&p.file_name)
+                                 }
+@@ -2941,6 +3056,14 @@ mod file_name_tests {
+             &probe("Trailer (2026).mp4", url, Some("video/mp4")),
+             url
+         ));
++        for name in [
++            "12345678.mp4",
++            "remote_control.php",
++            "12a34bcdef1234567890abcdefabcdef1234.mp4",
++            "12345678-abcd-1234-9876-123456abcdef.mp4",
++        ] {
++            assert!(!server_named(&probe(name, url, Some("video/mp4")), url));
++        }
+         // Redirected: the name of the address it ended at isn't the server's either.
+         let edge = "https://edge.example.com/abc.mp4";
+         assert!(!server_named(&probe("abc.mp4", edge, None), url));
+@@ -3576,6 +3699,75 @@ mod file_name_tests {
+         core.shutdown().await;
+     }
+ 
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn popup_assist_only_after_browser_only_failure() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core_in(tmp.path()).await;
++        let server = prism_testserver::TestServer::start(Default::default())
++            .await
++            .unwrap();
++        let send = |path: &str, popup: bool| {
++            core.handle_message(json!({
++                "type": "video", "pageUrl": "https://example.org/watch",
++                "popupAssist": popup, "incognito": false,
++                "streams": [{"kind": "direct", "url": server.url(path), "mime": "video/mp4"}]
++            }))
++        };
++        for path in ["/file/movie.mp4?size=100000", "/status/404"] {
++            let reply = send(path, true).await;
++            assert_eq!(reply["accepted"], true);
++            assert!(reply.get("browserOnly").is_none());
++        }
++        assert_eq!(send("/challenge", false).await["accepted"], true);
++        for path in ["/challenge", "/status/403"] {
++            let reply = send(path, true).await;
++            assert_eq!(reply["accepted"], false);
++            assert_eq!(reply["browserOnly"], true);
++        }
++        core.update_settings(&json!({"capture": {"browserSession": "off"}}))
++            .unwrap();
++        assert_eq!(send("/challenge", true).await["accepted"], true);
++        core.shutdown().await;
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn browser_assist_saves_only_confirmed_media() {
++        let tmp = tempfile::tempdir().unwrap();
++        let core = core_in(tmp.path()).await;
++        let begin = |mime: &str| {
++            core.handle_message(json!({"type":"browserMedia","action":"begin","mime":mime,"size":6,"pageUrl":"https://example.org/watch","title":"Sample"}))
++        };
++        assert_eq!(begin("text/html").await["ok"], false);
++        let cancelled = begin("video/mp4").await;
++        core.cancel_capture(cancelled["downloadId"].as_str().unwrap());
++        assert!(
++            prism_engine::browser_media::ready(cancelled["session"].as_str().unwrap()).is_none()
++        );
++        let reply = begin("video/mp4").await;
++        let sid = reply["session"].as_str().unwrap();
++        assert_eq!(prism_engine::browser_media::ready(sid), Some(false));
++        let item = core
++            .confirm_capture(CaptureDecision {
++                id: reply["downloadId"].as_str().unwrap().into(),
++                mode: StartMode::Now,
++                conflict: Some(ConflictAction::Rename),
++                ..Default::default()
++            })
++            .unwrap();
++        let path = item.path();
++        tokio::time::timeout(Duration::from_secs(10),async{
++            while prism_engine::browser_media::ready(sid)!=Some(true){tokio::time::sleep(Duration::from_millis(20)).await;}
++            let send=|offset:u64,data:&str|core.handle_message(json!({"type":"browserMedia","action":"data","session":sid,"offset":offset,"data":data}));
++            assert_eq!(send(2,"YWJj").await["ok"],false);
++            assert_eq!(send(0,"YWJj").await["ok"],true);
++            assert_eq!(send(3,"ZGVm").await["ok"],true);
++            core.handle_message(json!({"type":"browserMedia","action":"finish","session":sid,"offset":6})).await;
++            while !path.exists(){tokio::time::sleep(Duration::from_millis(20)).await;}
++        }).await.unwrap();
++        assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
++        core.shutdown().await;
++    }
++
+     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+     async fn a_direct_stream_from_the_page_menu_is_named_after_the_page() {
+         let server = prism_testserver::TestServer::start(Default::default())
+@@ -3595,10 +3787,12 @@ mod file_name_tests {
+         let mp4 = server.url("/file/1080p.mp4?size=1000&type=video/mp4");
+         let webm = server.url("/file/1080p.webm?size=1000&type=video/webm");
+         let named = format!("{mp4}{cd}");
++        let endpoint = server.url("/file/remote_control.php?size=1000&type=video/mp4&cd=attachment%3B%20filename%3D%2212a34bcdef1234567890abcdefabcdef1234.mp4%22");
+         let cases = [
+             (&mp4, "Big Buck Bunny.mp4"),
+             (&webm, "Big Buck Bunny.webm"),
+             (&named, "Bunny (2008).mp4"),
++            (&endpoint, "Big Buck Bunny.mp4"),
+         ];
+ 
+         // Started without the dialog: the name is settled before it is added.
+diff --git a/crates/prism-core/src/manager/remux.rs b/crates/prism-core/src/manager/remux.rs
+index e9576f0..663c60d 100644
+--- a/crates/prism-core/src/manager/remux.rs
++++ b/crates/prism-core/src/manager/remux.rs
+@@ -14,8 +14,8 @@ use tokio::process::Command;
+ 
+ pub(super) fn format(path: &Path, video: &Video) -> Option<&'static str> {
+     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+-        "ts" if video.remux_to_mp4 => Some("mpegts"),
+-        "mkv" if video.remux_to_mp4 => Some("matroska"),
++        "ts" if video.remux_to_mp4 && video.remux_ts => Some("mpegts"),
++        "mkv" if video.remux_to_mp4 && video.remux_mkv => Some("matroska"),
+         _ => None,
+     }
+ }
+@@ -299,6 +299,13 @@ mod tests {
+         v.remux_to_mp4 = true;
+         assert_eq!(format(Path::new("a.TS"), &v), Some("mpegts"));
+         assert_eq!(format(Path::new("a.MKV"), &v), Some("matroska"));
++        v.remux_ts = false;
++        assert_eq!(format(Path::new("a.ts"), &v), None);
++        assert_eq!(format(Path::new("a.mkv"), &v), Some("matroska"));
++        v.remux_ts = true;
++        v.remux_mkv = false;
++        assert_eq!(format(Path::new("a.ts"), &v), Some("mpegts"));
++        assert_eq!(format(Path::new("a.mkv"), &v), None);
+         for f in ["a.ts.part", "a.mp4", "a.avi", "a.webm"] {
+             assert_eq!(format(Path::new(f), &v), None);
+         }
+diff --git a/crates/prism-core/src/settings.rs b/crates/prism-core/src/settings.rs
+index fa17894..6236761 100644
+--- a/crates/prism-core/src/settings.rs
++++ b/crates/prism-core/src/settings.rs
+@@ -870,6 +870,8 @@ pub struct Video {
+     pub container: String,
+     /// Finished `.ts` and `.mkv` files become `.mp4`, without encoding again (#437).
+     pub remux_to_mp4: bool,
++    pub remux_ts: bool,
++    pub remux_mkv: bool,
+     /// ...and the original is deleted once the MP4 is checked.
+     pub remove_after_remux: bool,
+     pub audio_format: String,
+@@ -907,6 +909,8 @@ impl Default for Video {
+             preferred_codec: String::new(),
+             container: "mp4".into(),
+             remux_to_mp4: false,
++            remux_ts: true,
++            remux_mkv: true,
+             remove_after_remux: false,
+             audio_format: "m4a".into(),
+             embed_subtitles: false,
+diff --git a/crates/prism-engine/Cargo.toml b/crates/prism-engine/Cargo.toml
+index 999bce1..e43f199 100644
+--- a/crates/prism-engine/Cargo.toml
++++ b/crates/prism-engine/Cargo.toml
+@@ -18,6 +18,7 @@ tokio = { workspace = true }
+ tokio-util = { workspace = true }
+ futures-util = { workspace = true }
+ bytes = { workspace = true }
++http = "1"
+ reqwest = { workspace = true }
+ url = { workspace = true }
+ percent-encoding = { workspace = true }
+diff --git a/crates/prism-engine/src/browser_media.rs b/crates/prism-engine/src/browser_media.rs
+new file mode 100644
+index 0000000..2733fae
+--- /dev/null
++++ b/crates/prism-engine/src/browser_media.rs
+@@ -0,0 +1,148 @@
++//! One-shot, bounded browser media streams. No socket is opened for the reserved URL.
++use base64::{Engine as _, engine::general_purpose::STANDARD};
++use bytes::Bytes;
++use reqwest::ResponseBuilderExt;
++use std::{
++    collections::HashMap,
++    sync::{LazyLock, Mutex},
++    time::{Duration, Instant},
++};
++use tokio::sync::mpsc;
++use url::Url;
++
++const HOST: &str = "browser-media.invalid";
++type Chunk = Option<Bytes>;
++struct Session {
++    tx: mpsc::Sender<Chunk>,
++    rx: Option<mpsc::Receiver<Chunk>>,
++    touched: Instant,
++    size: Option<u64>,
++    offset: u64,
++    busy: bool,
++    mime: String,
++}
++static SESSIONS: LazyLock<Mutex<HashMap<String, Session>>> = LazyLock::new(Default::default);
++fn sessions() -> std::sync::MutexGuard<'static, HashMap<String, Session>> {
++    let mut map = SESSIONS.lock().unwrap();
++    map.retain(|_, s| !s.tx.is_closed() && s.touched.elapsed() < Duration::from_secs(180));
++    map
++}
++/// Reserve an in-memory stream for one confirmed download.
++pub fn start(mime: &str, size: Option<u64>) -> Option<String> {
++    let mut map = sessions();
++    if map.len() >= 16 || size == Some(0) {
++        return None;
++    }
++    let id = uuid::Uuid::new_v4().to_string();
++    let (tx, rx) = mpsc::channel(3);
++    map.insert(
++        id.clone(),
++        Session {
++            tx,
++            rx: Some(rx),
++            touched: Instant::now(),
++            size,
++            offset: 0,
++            busy: false,
++            mime: mime.into(),
++        },
++    );
++    Some(id)
++}
++/// The URL only identifies the local job. The original signed link stays in the browser.
++pub fn address(id: &str, ext: &str) -> String {
++    format!("https://{HOST}/{id}/media.{ext}")
++}
++/// Release a pending transfer or signal unexpected EOF to its reader.
++pub fn cancel(id: &str) {
++    sessions().remove(id);
++}
++/// Discard a dismissed dialog.
++pub fn dismiss(url: &str) {
++    if let Some(id) = url
++        .strip_prefix("https://browser-media.invalid/")
++        .and_then(|s| s.split('/').next())
++    {
++        cancel(id)
++    }
++}
++/// Whether Prism has opened the stream.
++pub fn ready(id: &str) -> Option<bool> {
++    Some(sessions().get(id)?.rx.is_none())
++}
++/// Accept one ordered block. A missing block is an explicit end marker.
++pub async fn push(id: &str, offset: u64, data: Option<&str>) -> Option<()> {
++    let chunk = match data {
++        Some(s) if !s.is_empty() && s.len() <= 350_000 => {
++            Some(Bytes::from(STANDARD.decode(s).ok()?))
++        }
++        Some(_) => return None,
++        None => None,
++    };
++    let end = offset.checked_add(chunk.as_ref().map_or(0, |b| b.len() as u64))?;
++    let tx = {
++        let mut map = sessions();
++        let s = map.get_mut(id)?;
++        if s.busy
++            || s.rx.is_some()
++            || offset != s.offset
++            || s.size.is_some_and(|n| end > n)
++            || (chunk.is_none() && (end == 0 || s.size.is_some_and(|n| end != n)))
++        {
++            return None;
++        }
++        s.busy = true;
++        s.tx.clone()
++    };
++    let sent = tokio::time::timeout(Duration::from_secs(12), tx.send(chunk)).await;
++    let mut map = SESSIONS.lock().unwrap();
++    if !matches!(sent, Ok(Ok(()))) {
++        map.remove(id);
++        return None;
++    }
++    if data.is_none() {
++        map.remove(id);
++    } else if let Some(s) = map.get_mut(id) {
++        s.offset = end;
++        s.busy = false;
++        s.touched = Instant::now();
++    }
++    Some(())
++}
++pub(crate) fn matches(url: &Url) -> bool {
++    url.host_str() == Some(HOST)
++}
++pub(crate) fn response(url: &Url) -> Option<reqwest::Response> {
++    let id = url.path_segments()?.next()?;
++    let (rx, mime, size) = {
++        let mut map = sessions();
++        let s = map.get_mut(id)?;
++        s.touched = Instant::now();
++        (s.rx.take()?, s.mime.clone(), s.size)
++    };
++    let stream = futures_util::stream::unfold(Some(rx), |state| async move {
++        let mut rx = state?;
++        match tokio::time::timeout(Duration::from_secs(90), rx.recv()).await {
++            Ok(Some(Some(bytes))) => Some((Ok(bytes), Some(rx))),
++            Ok(Some(None)) => None,
++            _ => Some((
++                Err(std::io::Error::other(
++                    "Browser transfer interrupted. Select Browser assist again.",
++                )),
++                None,
++            )),
++        }
++    });
++    let mut builder = http::Response::builder()
++        .url(url.clone())
++        .header("content-type", mime);
++    if let Some(n) = size {
++        builder = builder.header("content-length", n);
++    }
++    Some(
++        builder
++            .body(reqwest::Body::wrap_stream(stream))
++            .ok()?
++            .into(),
++    )
++}
+diff --git a/crates/prism-engine/src/http/fetcher.rs b/crates/prism-engine/src/http/fetcher.rs
+index f382765..621e6ef 100644
+--- a/crates/prism-engine/src/http/fetcher.rs
++++ b/crates/prism-engine/src/http/fetcher.rs
+@@ -204,6 +204,13 @@ impl HttpFetcher {
+         range: Option<(u64, Option<u64>)>,
+         if_range: Option<&str>,
+     ) -> Result<reqwest::Response, FetchError> {
++        if crate::browser_media::matches(url) {
++            return crate::browser_media::response(url).ok_or_else(|| {
++                FetchError::fatal(EngineError::network(
++                    "Browser session ended. Select Browser assist again",
++                ))
++            });
++        }
+         let Some((w0, w1)) = self.ctx.window else {
+             return self.send_raw(url, range, if_range).await;
+         };
+@@ -425,7 +432,13 @@ impl HttpFetcher {
+                         .get(header::CONTENT_ENCODING)
+                         .and_then(|v| v.to_str().ok())
+                         .is_some_and(|v| !v.eq_ignore_ascii_case("identity"));
+-                    let size = if encoded { None } else { resp.content_length() };
++                    let size = if crate::browser_media::matches(&url) {
++                        header_string(&headers, header::CONTENT_LENGTH).and_then(|h| h.parse().ok())
++                    } else if encoded {
++                        None
++                    } else {
++                        resp.content_length()
++                    };
+                     if self.ctx.expect_file && is_web_page(&headers, size) {
+                         return Err(FetchError::fatal(EngineError::WebPage));
+                     }
+@@ -442,6 +455,9 @@ impl HttpFetcher {
+                         content_md5: None,
+                     });
+                 }
++                // Some hosts allow full GETs but forbid byte ranges. Try once without
++                // Range, preserving the original error if access is still forbidden.
++                403 if use_ranges => use_ranges = false,
+                 416 if use_ranges => {
+                     if header_string(&headers, header::CONTENT_RANGE)
+                         .and_then(|v| parse_unsatisfied_range(&v))
+@@ -693,13 +709,16 @@ impl RangeFetcher for HttpFetcher {
+     }
+ }
+ 
+-/// Cloudflare's bot check ("Just a moment..."): a challenge only a real browser passes, so
+-/// retrying (or another connection) can't help.
++/// Browser challenges cannot be resolved by retrying without a Range header.
+ pub(crate) fn is_browser_check(headers: &header::HeaderMap) -> bool {
+-    headers
+-        .get("cf-mitigated")
+-        .and_then(|v| v.to_str().ok())
+-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("challenge"))
++    [("cf-mitigated", "challenge"), ("cdn-challenge", "true")]
++        .iter()
++        .any(|&(name, expected)| {
++            headers
++                .get(name)
++                .and_then(|v| v.to_str().ok())
++                .is_some_and(|v| v.trim().eq_ignore_ascii_case(expected))
++        })
+ }
+ 
+ /// A small HTML answer (an error or check page). Big ones are left alone: a large file sent with
+diff --git a/crates/prism-engine/src/lib.rs b/crates/prism-engine/src/lib.rs
+index 4ce7384..1c664a2 100644
+--- a/crates/prism-engine/src/lib.rs
++++ b/crates/prism-engine/src/lib.rs
+@@ -24,6 +24,7 @@
+ #![warn(missing_docs)]
+ 
+ mod backoff;
++pub mod browser_media;
+ mod checksum;
+ mod config;
+ mod encoding;
+diff --git a/crates/prism-engine/tests/http.rs b/crates/prism-engine/tests/http.rs
+index 7fa35ee..a006f5b 100644
+--- a/crates/prism-engine/tests/http.rs
++++ b/crates/prism-engine/tests/http.rs
+@@ -1825,3 +1825,49 @@ async fn a_made_up_status_sends_the_download_back_to_its_own_link() {
+     assert!(refused.load(Ordering::Relaxed) >= 1);
+     assert!(tickets.load(Ordering::Relaxed) >= 2);
+ }
++
++#[tokio::test]
++async fn forbidden_range_falls_back_to_full_get() {
++    let srv = default_server().await;
++    let dir = tempfile::tempdir().unwrap();
++    let req = request(
++        &srv.url("/full-only/a.bin?size=65536&seed=11"),
++        dir.path(),
++        8,
++    );
++    let engine = engine();
++    assert!(!engine.probe(&req).await.unwrap().resumable);
++    let h = engine.start(req, None, vec![]);
++    let done = wait(&h, 15).await.unwrap();
++    assert_eq!(sha256_file(&done.path), expected_sha256(11, 65536));
++    let requests = srv.stats().requests;
++    assert_eq!(requests.len(), 4);
++    for pair in requests.chunks_exact(2) {
++        assert!(pair[0].range.is_some());
++        assert!(pair[1].range.is_none());
++    }
++}
++
++#[tokio::test]
++async fn forbidden_full_get_still_fails() {
++    let srv = default_server().await;
++    let dir = tempfile::tempdir().unwrap();
++    let req = request(&srv.url("/status/403"), dir.path(), 8);
++    assert!(matches!(
++        engine().probe(&req).await,
++        Err(EngineError::Http { status: 403 })
++    ));
++    assert_eq!(srv.stats().requests.len(), 2);
++}
++
++#[tokio::test]
++async fn cdn_challenge_skips_full_get_retry() {
++    let srv = default_server().await;
++    let dir = tempfile::tempdir().unwrap();
++    let req = request(&srv.url("/cdn-challenge"), dir.path(), 8);
++    assert_eq!(
++        engine().probe(&req).await.unwrap_err(),
++        EngineError::BrowserCheck
++    );
++    assert_eq!(srv.stats().requests.len(), 1);
++}
+diff --git a/crates/prism-testserver/src/server.rs b/crates/prism-testserver/src/server.rs
+index 9bfa1a9..e4e4550 100644
+--- a/crates/prism-testserver/src/server.rs
++++ b/crates/prism-testserver/src/server.rs
+@@ -371,7 +371,10 @@ async fn handle(
+     let parts: Vec<&str> = path.trim_start_matches('/').splitn(2, '/').collect();
+     let (head, rest) = (parts[0], parts.get(1).copied().unwrap_or(""));
+     match head {
+-        "file" | "" => file_route(&state, &conn, &req, rest, &query, &uri).await,
++        "full-only" if req.headers().contains_key(header::RANGE) => {
++            status(StatusCode::FORBIDDEN, "partial requests forbidden")
++        }
++        "file" | "" | "full-only" => file_route(&state, &conn, &req, rest, &query, &uri).await,
+         "expiring" => {
+             let mut opts = state.config.file_defaults.clone();
+             if let Err(e) = opts.apply_query(&query) {
+@@ -402,6 +405,12 @@ async fn handle(
+             }
+         }
+         "challenge" => challenge(),
++        "cdn-challenge" => {
++            let mut r = status(StatusCode::FORBIDDEN, "browser verification");
++            r.headers_mut()
++                .insert("cdn-challenge", HeaderValue::from_static("true"));
++            r
++        }
+         "hls" => hls_route(&state, &req, rest),
+         "dash" => dash_route(&state, &req, rest),
+         _ => status(StatusCode::NOT_FOUND, "not found"),
+diff --git a/extension/package-lock.json b/extension/package-lock.json
+index 2d83958..401764f 100644
+--- a/extension/package-lock.json
++++ b/extension/package-lock.json
+@@ -1,12 +1,12 @@
+ {
+   "name": "prism-extension",
+-  "version": "1.4.0",
++  "version": "1.4.7",
+   "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
+     "": {
+       "name": "prism-extension",
+-      "version": "1.4.0",
++      "version": "1.4.7",
+       "license": "MIT",
+       "devDependencies": {
+         "@types/chrome": "^0.3.5",
+diff --git a/extension/package.json b/extension/package.json
+index a25726f..b24bfdc 100644
+--- a/extension/package.json
++++ b/extension/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "prism-extension",
+-  "version": "1.4.0",
++  "version": "1.4.7",
+   "private": true,
+   "description": "Prism download manager browser integration (Chromium MV3 + Firefox MV3)",
+   "license": "MIT",
+diff --git a/extension/src/background/assist.ts b/extension/src/background/assist.ts
+new file mode 100644
+index 0000000..c7aed13
+--- /dev/null
++++ b/extension/src/background/assist.ts
+@@ -0,0 +1,81 @@
++import { native } from './native';
++import type { MediaItem } from '../shared/media';
++import { isExcluded, locksAccount } from '../shared/rules';
++
++const allowed = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/flac', 'audio/wav']);
++
++export function eligible(m: MediaItem, page: string, tab: chrome.tabs.Tab | undefined, exclusions: string[]): boolean {
++  if (tab?.id === undefined || tab.incognito || m.streamKind !== 'direct' || !allowed.has(m.mime?.toLowerCase() ?? '')) return false;
++  const sites = [page, tab.url, m.frameUrl, m.url, m.originalUrl];
++  if (isExcluded(sites, exclusions) || locksAccount(...sites)) return false;
++  const u = new URL(m.url);
++  return u.protocol === 'https:' && !u.username && !u.password;
++}
++
++function encode(bytes: Uint8Array): string {
++  let binary = '';
++  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
++  return btoa(binary);
++}
++
++// One acknowledged block at a time bounds memory even when the disk is slow.
++async function transfer(reader: ReadableStreamDefaultReader<Uint8Array>, session: string, size?: number): Promise<void> {
++  const request = (action: 'ready' | 'finish' | 'data' | 'abort', offset?: number, data?: string) =>
++    native.request({ type: 'browserMedia', action, session, offset, data }, { timeoutMs: 18000, noLaunch: true });
++  try {
++    const deadline = Date.now() + 150000;
++    while (!(await request('ready')).ready) {
++      if (Date.now() > deadline) throw new Error('Prism did not start in time');
++      await new Promise(resolve => setTimeout(resolve, 500));
++    }
++    let offset = 0;
++    for (;;) {
++      let timedOut = false;
++      const timer = setTimeout(() => {
++        timedOut = true;
++        void reader.cancel().catch(() => {});
++      }, 60000);
++      let result;
++      try { result = await reader.read(); } finally { clearTimeout(timer); }
++      if (timedOut) throw new Error('Browser read timed out');
++      if (result.done) break;
++      const bytes = result.value;
++      for (let i = 0; i < bytes.length; i += 196608) {
++        const part = bytes.subarray(i, i + 196608);
++        await request('data', offset, encode(part));
++        offset += part.length;
++      }
++    }
++    if (!offset || (size !== undefined && offset !== size)) throw new Error('Incomplete file');
++    await request('finish', offset);
++  } catch {
++    await request('abort').catch(() => {});
++  } finally {
++    await reader.cancel().catch(() => {});
++  }
++}
++
++// Only called for an explicit menu choice matching a recent media response in this tab.
++// Browser credentials stay inside the browser. Do not follow redirects or accept HTML.
++export async function assist(m: MediaItem, title: string, pageUrl: string): Promise<void> {
++  const abort = new AbortController();
++  const timer = setTimeout(() => abort.abort(), 20000);
++  try {
++    const response = await fetch(m.url, { credentials: 'include', redirect: 'error', signal: abort.signal });
++    clearTimeout(timer);
++    const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
++    if (response.status !== 200 || !response.body || !mime || !allowed.has(mime) || mime !== m.mime?.toLowerCase() ||
++      response.headers.has('content-range') || response.headers.has('cdn-challenge') || response.headers.has('cf-mitigated')) {
++      throw new Error('Browser did not receive a complete media response (HTTP ' + response.status + ')');
++    }
++    const length = Number(response.headers.get('content-length'));
++    const size = !response.headers.has('content-encoding') && Number.isSafeInteger(length) && length > 0 ? length : undefined;
++    if (size && m.size && size !== m.size) throw new Error('Media changed. Reload the player.');
++    const reply = await native.request({ type: 'browserMedia', action: 'begin', title, pageUrl: new URL(pageUrl).origin, mime, size }, { timeoutMs: 15000 });
++    if (!reply.session) throw new Error('Install Prism with Browser assist');
++    void transfer(response.body.getReader(), reply.session, size);
++  } catch (e) {
++    abort.abort();
++    throw e;
++  } finally { clearTimeout(timer); }
++}
+diff --git a/extension/src/background/capture.ts b/extension/src/background/capture.ts
+index 27ba2a6..e2d7803 100644
+--- a/extension/src/background/capture.ts
++++ b/extension/src/background/capture.ts
+@@ -1,3 +1,5 @@
++import { namedVideo, opaqueVideoName } from '../shared/titles';
++import { tabVideoTitle } from './page-title';
+ import { t } from '../shared/i18n';
+ /**
+  * Download capture.
+@@ -89,13 +91,20 @@ export async function maybeHandOff({ candidate, req, incognito, onAsk }: HandOff
+   ]);
+   const headers: Record<string, string> = {};
+   if (req?.origin) headers.Origin = req.origin;
++  let filename = candidate.filename;
++  if (filename && opaqueVideoName(filename) && req && req.tabId >= 0 && /\.(mp4|webm|mov|m4v|avi|mkv|ts)$/i.test(filename)) {
++    const tab = await tabInfo(req.tabId);
++    if (tab?.url && tab.url === candidate.pageUrl && !!tab.incognito === incognito) {
++      filename = namedVideo(filename, await tabVideoTitle(tab));
++    }
++  }
+   const msg: DownloadRequest = {
+     type: 'download',
+     url,
+     ...(finalUrl ? { finalUrl } : {}),
+     ...(req?.referer || candidate.referrer ? { referrer: req?.referer || candidate.referrer } : {}),
+     ...(candidate.pageUrl ? { pageUrl: candidate.pageUrl } : {}),
+-    ...(candidate.filename ? { filename: candidate.filename } : {}),
++    ...(filename ? { filename } : {}),
+     ...(candidate.fileSize && candidate.fileSize > 0 ? { fileSize: candidate.fileSize } : {}),
+     ...(candidate.mime ? { mime: candidate.mime } : {}),
+     method: 'GET',
+diff --git a/extension/src/background/index.ts b/extension/src/background/index.ts
+index 8c56f6b..28bfbf5 100644
+--- a/extension/src/background/index.ts
++++ b/extension/src/background/index.ts
+@@ -1,3 +1,5 @@
++import { tabVideoTitle } from './page-title';
++import { eligible } from './assist';
+ /**
+  * Background entry (Chromium service worker / Firefox event page).
+  * All listeners are registered synchronously at top level.
+@@ -105,7 +107,8 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
+       const [state, media, tab] = await Promise.all([getState(), getTabMedia(msg.tabId), tabInfo(msg.tabId)]);
+       const visible = visibleMedia(media);
+       setTabCount(msg.tabId, streamRowCount(media));
+-      return { connection: getConnection(), media: visible, state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
++      const assistKeys = visible.filter(m => eligible(m, tab?.url ?? '', tab, state.settings.excludedSites)).map(m => m.key);
++      return { connection: getConnection(), media: visible, mediaTitle: visible.length ? await tabVideoTitle(tab) : '', assistKeys, state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
+     }
+     case 'refreshStatus':
+       try {
+@@ -118,7 +121,7 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
+       }
+       return getConnection();
+     case 'downloadMedia':
+-      await downloadMedia(msg.tabId, msg.key);
++      await downloadMedia(msg.tabId, msg.key, msg.browserAssist);
+       return { ok: true } satisfies ActionResult;
+     case 'clearMedia':
+       clearTab(msg.tabId);
+diff --git a/extension/src/background/page-title.ts b/extension/src/background/page-title.ts
+new file mode 100644
+index 0000000..353dba7
+--- /dev/null
++++ b/extension/src/background/page-title.ts
+@@ -0,0 +1,12 @@
++import { api } from '../shared/api';
++import { videoTitle } from '../shared/titles';
++
++export async function tabVideoTitle(tab?: chrome.tabs.Tab): Promise<string> {
++  if (tab?.id !== undefined) {
++    try {
++      const title = await api.tabs.sendMessage(tab.id, { kind: 'pageVideoTitle' }, { frameId: 0 });
++      if (typeof title === 'string') return videoTitle(title, tab.title);
++    } catch { /* Older tabs may have no content script. */ }
++  }
++  return videoTitle(tab?.title);
++}
+diff --git a/extension/src/background/sniffer.ts b/extension/src/background/sniffer.ts
+index 2a406e5..3ecfaea 100644
+--- a/extension/src/background/sniffer.ts
++++ b/extension/src/background/sniffer.ts
+@@ -115,6 +115,9 @@ export function initSniffer(): void {
+       if (req?.origin) headers.Origin = req.origin;
+       const item: MediaItem = {
+         key: mediaKey(d.url),
++        ...(req?.originalUrl && req.tabId === d.tabId && req.frameId === d.frameId &&
++          req.url === d.url && req.originalUrl !== d.url && req.originalUrl.startsWith('https:') &&
++          cls.streamKind === 'direct' ? { originalUrl: req.originalUrl } : {}),
+         url: d.url,
+         kind: cls.kind,
+         streamKind: cls.streamKind,
+diff --git a/extension/src/background/video.ts b/extension/src/background/video.ts
+index d70053c..413b97e 100644
+--- a/extension/src/background/video.ts
++++ b/extension/src/background/video.ts
+@@ -1,3 +1,5 @@
++import { tabVideoTitle } from './page-title';
++import { assist, eligible } from './assist';
+ import { t } from '../shared/i18n';
+ /** Floating video button + popup media actions. */
+ import type { NativeError } from '../shared/correlator';
+@@ -6,7 +8,7 @@ import type { VideoOption, VideoOptionsResult } from '../shared/messages';
+ import type { VideoRequest, VideoStream } from '../shared/protocol';
+ import { isExcluded, isVideoSite, locksAccount } from '../shared/rules';
+ import { variantOptions } from '../shared/variants';
+-import { bestTitle } from '../shared/titles';
++import { videoTitle } from '../shared/titles';
+ import { actionTimeout, cookieHeaderFor, tabInfo, userAgent } from './context';
+ import { native } from './native';
+ import { getTabMedia } from './sniffer';
+@@ -25,7 +27,7 @@ export function streamOf(m: MediaItem): VideoStream {
+ 
+ const rank = (m: MediaItem) => (m.kind === 'hls' || m.kind === 'dash' ? 0 : m.kind === 'video' ? 1 : 2);
+ 
+-const option = (m: MediaItem, group: VideoOption['group']): VideoOption => ({ id: `s:${m.key}`, label: mediaLabel(m), detail: mediaDetail(m), group, stream: streamOf(m) });
++const option = (m: MediaItem, group: VideoOption['group'], title?: string): VideoOption => ({ id: `s:${m.key}`, label: mediaLabel(m), detail: mediaDetail(m, title), group, stream: streamOf(m) });
+ 
+ /** At most this many manifests are read for their qualities per menu, each for at most this long:
+  *  the menu waits for them, and a slow or failing one keeps its single entry. */
+@@ -89,8 +91,15 @@ function noticeFor(err: NativeError): string {
+   }
+ }
+ 
++function playingMedia(items: MediaItem[], src: string): MediaItem | undefined {
++  const url = src.split('#')[0];
++  if (!url) return;
++  const matches = items.filter(m => m.url.split('#')[0] === url || m.originalUrl?.split('#')[0] === url);
++  return matches.length === 1 ? matches[0] : undefined;
++}
++
+ export async function videoOptions(
+-  msg: { pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string },
++  msg: { pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string; quickSrc?: string },
+   tab: chrome.tabs.Tab | undefined,
+ ): Promise<VideoOptionsResult> {
+   const st = await getState();
+@@ -98,6 +107,14 @@ export async function videoOptions(
+   if (isExcluded([msg.pageUrl, msg.postUrl, tab?.url], st.settings.excludedSites)) {
+     return { source: 'sniffed', options: [], notice: t('videoSiteExcluded') };
+   }
++  // Only an exact match for the playing element may skip the chooser. A tab can
++  // contain unrelated ads and other players. Never guess based on size or order.
++  if (msg.quickSrc && tab?.id !== undefined) {
++    const hit = playingMedia(visibleMedia(await getTabMedia(tab.id)), msg.quickSrc);
++    if (hit && eligible(hit, msg.pageUrl, tab, st.settings.excludedSites)) {
++      return { source: 'sniffed', matchedSource: msg.quickSrc, options: [{ ...option(hit, 'element'), browserAssist: true }] };
++    }
++  }
+   let notice: string | undefined;
+   if (isVideoSite(msg.pageUrl, st.settings.videoSites) || isVideoSite(tab?.url, st.settings.videoSites)) {
+     // On a feed / profile / listing the hovered post, not the page (which yt-dlp can't read or
+@@ -127,21 +144,35 @@ export async function videoOptions(
+   const media = tab?.id !== undefined ? visibleMedia(await getTabMedia(tab.id)) : [];
+   // The hovered video first: on a feed the tab also holds other posts' and autoplaying ads'
+   // streams, and the largest of those is rarely the one the user pointed at.
+-  const own = elementMedia(msg.sources ?? [], media, msg.pageUrl);
++  const sources = (msg.sources ?? []).map(source => {
++    const hit = playingMedia(media, source.url);
++    return hit ? { ...source, url: hit.url } : source;
++  });
++  const own = elementMedia(sources, media, msg.pageUrl);
+   const ownKeys = new Set(own.map((m) => m.key));
+   const rest = media.filter((m) => !ownKeys.has(m.key)).sort((a, b) => rank(a) - rank(b) || (b.size ?? 0) - (a.size ?? 0));
+   const incognito = !!tab?.incognito;
+   let budget = EXPAND_MAX;
+   const entries = (m: MediaItem, group: VideoOption['group']) =>
+     (m.kind === 'hls' || m.kind === 'dash') && !locksAccount(m.url, m.frameUrl, msg.pageUrl, tab?.url) && budget-- > 0
+-      ? expandStream(m, group, msg.pageUrl, incognito) : Promise.resolve([option(m, group)]);
++      ? expandStream(m, group, msg.pageUrl, incognito) : Promise.resolve([option(m, group, videoTitle(msg.title, tab?.title))]);
+   const expanded = await Promise.all([...own.map((m) => entries(m, 'element')), ...rest.map((m) => entries(m, 'stream'))]);
+-  const options = expanded.flat();
++  const options = expanded.flat().flatMap(o => {
++    const hit = media.find(m => m.url === o.stream?.url);
++    if (!hit || !eligible(hit, msg.pageUrl, tab, st.settings.excludedSites)) return [o];
++    return [{ ...o, id: 'assist:' + o.id, label: 'Browser assist · ' + o.label, detail: 'Start in Prism • keep browser open', browserAssist: true }, { ...o, label: 'Direct · ' + o.label }];
++  });
+   return { source: 'sniffed', options, ...(notice ? { notice } : {}) };
+ }
+ 
+-export async function sendVideo(pageUrl: string, title: string, option: VideoOption, tab: chrome.tabs.Tab | undefined): Promise<void> {
++export async function sendVideo(pageUrl: string, title: string, option: VideoOption, tab: chrome.tabs.Tab | undefined, popupMedia?: MediaItem): Promise<void> {
+   const incognito = !!tab?.incognito;
++  title = videoTitle(title) || await tabVideoTitle(tab) || title;
++  if (option.browserAssist) {
++    const hit = tab?.id === undefined ? undefined : (await getTabMedia(tab.id)).find(m => m.url === option.stream?.url);
++    if (!hit || !eligible(hit, pageUrl, tab, (await getState()).settings.excludedSites)) throw new Error('Reload the player and try again');
++    return assist(hit, title, pageUrl);
++  }
+   const msg: VideoRequest = option.formatId
+     ? {
+         type: 'video',
+@@ -163,16 +194,22 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
+         userAgent: userAgent(),
+         incognito,
+       };
+-  const reply = await native.request(msg, { timeoutMs: actionTimeout() });
++  if (popupMedia) msg.popupAssist = true;
++  const reply = await native.request(msg, { timeoutMs: popupMedia ? 15000 : actionTimeout() });
++  if (popupMedia && reply.accepted === false && reply.browserOnly === true) {
++    return assist(popupMedia, title, pageUrl);
++  }
+   if (reply.accepted === false) throw new Error(t('videoDeclined'));
+ }
+ 
+ /** Popup "Download" on a sniffed media item. */
+-export async function downloadMedia(tabId: number, key: string): Promise<void> {
++export async function downloadMedia(tabId: number, key: string, browserAssist = false): Promise<void> {
+   const tab = await tabInfo(tabId);
+   const m = (await getTabMedia(tabId)).find((x) => x.key === key);
+   if (!m) throw new Error(t('mediaGone'));
+   // The tab's title without "(3) " and " | Facebook"; the stream's name when the tab names only the site (#321).
+-  const title = bestTitle(tab?.title, m.name) || tab?.title || m.name;
+-  await sendVideo(tab?.url ?? m.frameUrl ?? '', title, { id: `s:${m.key}`, label: mediaLabel(m), group: 'stream', stream: streamOf(m) }, tab);
++  const title = videoTitle(await tabVideoTitle(tab), m.name) || m.name;
++  const page = tab?.url ?? m.frameUrl ?? '';
++  const fallback = eligible(m, page, tab, (await getState()).settings.excludedSites) ? m : undefined;
++  await sendVideo(page, title, { browserAssist, id: `s:${m.key}`, label: mediaLabel(m), group: 'stream', stream: streamOf(m) }, tab, fallback);
+ }
+diff --git a/extension/src/content/index.ts b/extension/src/content/index.ts
+index 4023ab7..434e80b 100644
+--- a/extension/src/content/index.ts
++++ b/extension/src/content/index.ts
+@@ -1,3 +1,4 @@
++import { pageTitle } from './page-title';
+ /** Content script (all frames, document_start): bypass modifier + video button. */
+ import { api } from '../shared/api';
+ import { MOVABLE_KEY, POSITIONS_KEY, normalizeSpots, siteHost, spotFor, withSpot } from '../shared/button-position';
+@@ -65,6 +66,7 @@ if (!window.__prismContentLoaded) {
+   });
+   // Context menu "Download with Prism" on a video that has no downloadable URL (blob:).
+   api.runtime.onMessage.addListener((msg: { kind?: string } | undefined, _sender, sendResponse) => {
++    if (msg?.kind === 'pageVideoTitle') { sendResponse(pageTitle()); return false; }
+     if (msg?.kind !== 'showVideoMenu') return false;
+     sendResponse({ ok: button.openForContextMenu() });
+     return false;
+diff --git a/extension/src/content/page-title.ts b/extension/src/content/page-title.ts
+new file mode 100644
+index 0000000..f936960
+--- /dev/null
++++ b/extension/src/content/page-title.ts
+@@ -0,0 +1,12 @@
++import { videoTitle } from '../shared/titles';
++
++export function pageTitle(): string {
++  const headings = document.querySelectorAll('h1');
++  return videoTitle(
++    navigator.mediaSession?.metadata?.title,
++    document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content,
++    document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.content,
++    headings.length === 1 ? headings[0]?.textContent ?? undefined : undefined,
++    document.title,
++  );
++}
+diff --git a/extension/src/content/video-button.ts b/extension/src/content/video-button.ts
+index f9098c4..40c9a91 100644
+--- a/extension/src/content/video-button.ts
++++ b/extension/src/content/video-button.ts
+@@ -1,3 +1,4 @@
++import { pageTitle } from './page-title';
+ import { getLanguage, isRtl, t } from '../shared/i18n';
+ /**
+  * Floating "Download" pill shown over videos on hover (Shadow DOM isolated).
+@@ -9,7 +10,7 @@ import { type ButtonSpot, areaOn, clampToViewport, placeAt, sameSpot, spotAt } f
+ import { icons, prismMark } from '../shared/icons';
+ import { type ElementSource, elementSources, linkedinCommentaryPath, linkedinPostPath, postUrl } from '../shared/media';
+ import { isVideoSite } from '../shared/rules';
+-import { bestTitle } from '../shared/titles';
++import { videoTitle } from '../shared/titles';
+ import type { ActionResult, VideoOption, VideoOptionsResult } from '../shared/messages';
+ import type { VideoButtonStyle } from '../shared/protocol';
+ import { FullscreenState } from './fullscreen';
+@@ -24,7 +25,7 @@ const IS_YOUTUBE = /(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname);
+ 
+ /** yt-dlp's title unless it is only "Facebook video #<id>" or the like (#321), else the page's. */
+ function titleOf(res: VideoOptionsResult | undefined, pageTitle: string): string {
+-  return bestTitle(res?.title, pageTitle) || res?.title || pageTitle;
++  return videoTitle(res?.title, pageTitle) || res?.title || pageTitle;
+ }
+ 
+ function esc(s: string): string {
+@@ -194,7 +195,6 @@ export class VideoButton {
+   private compact = false;
+   private videoSites: string[] = [];
+   private observer: MutationObserver | null = null;
+-  private cache = new Map<string, { at: number; res: Promise<VideoOptionsResult | undefined> }>();
+   private scanQueued = false;
+   /** The video under the last right-click (for the context menu's "Download with Prism"). */
+   private contextVideo: { v: HTMLVideoElement; at: number } | null = null;
+@@ -400,7 +400,8 @@ export class VideoButton {
+       e.preventDefault();
+       e.stopPropagation();
+       if (!e.isTrusted) return;
+-      void this.toggleMenu();
++      const menuOnly = e.shiftKey || (e.target instanceof Element && !!e.target.closest('.chev'));
++      void this.toggleMenu(!menuOnly);
+     });
+     this.wrap.querySelector('.dismiss')!.addEventListener('click', (e) => {
+       e.preventDefault();
+@@ -670,7 +671,6 @@ export class VideoButton {
+   }
+ 
+   private onNavigate = (): void => {
+-    this.cache.clear();
+     this.hide(true);
+     this.queueScan();
+   };
+@@ -720,7 +720,7 @@ export class VideoButton {
+     const v = this.current;
+     const src = v?.currentSrc || v?.src || '';
+     // The post's text or the tab's title without the site's name; as before when neither says more.
+-    const title = (v && bestTitle(postText(v), document.title)) || document.title || location.hostname;
++    const title = videoTitle(v ? postText(v) : undefined, v?.title, pageTitle()) || (window === window.top ? document.title : '');
+     const pageUrl = location.href;
+     // What this very <video> plays, so the menu can put it before the tab's other streams.
+     const sources = v
+@@ -738,19 +738,6 @@ export class VideoButton {
+     return { pageUrl, title, sources, ...(post ? { postUrl: post } : {}), key: `${pageUrl}|${post ?? ''}|${src}` };
+   }
+ 
+-  private options(): Promise<VideoOptionsResult | undefined> {
+-    const c = this.context();
+-    const hit = this.cache.get(c.key);
+-    if (hit && Date.now() - hit.at < 600_000) return hit.res;
+-    const res = sendInternal<VideoOptionsResult>({ kind: 'videoOptions', pageUrl: c.pageUrl, title: c.title, sources: c.sources, ...(c.postUrl ? { postUrl: c.postUrl } : {}) });
+-    this.cache.set(c.key, { at: Date.now(), res });
+-    // Don't cache failures/empties for long.
+-    void res.then((r) => {
+-      if ((!r || !r.options.length) && this.cache.get(c.key)?.res === res) this.cache.delete(c.key);
+-    });
+-    return res;
+-  }
+-
+   private closeMenu(): void {
+     if (this.contextOnly) this.hide(true);
+     else this.resetMenu();
+@@ -764,7 +751,7 @@ export class VideoButton {
+     this.pill.setAttribute('aria-expanded', 'false');
+   }
+ 
+-  private async toggleMenu(): Promise<void> {
++  private async toggleMenu(quick = false): Promise<void> {
+     if (this.menuOpen) {
+       this.closeMenu();
+       return;
+@@ -780,7 +767,9 @@ export class VideoButton {
+     this.menu.innerHTML = `<div class="loading"><span class="spin"></span>${t('findingQualities')}</div>`;
+     // On a video site's single post / video page "Best quality" works right away: the app picks
+     // the best format (within the preferred quality) once it has read the page.
+-    const best = this.bestTarget(ctx);
++    const player = this.current;
++    const quickSrc = quick && player.currentSrc.startsWith('https:') ? player.currentSrc : undefined;
++    const best = quickSrc ? undefined : this.bestTarget(ctx);
+     if (best) {
+       this.menu.insertAdjacentHTML(
+         'beforeend',
+@@ -792,9 +781,18 @@ export class VideoButton {
+         void this.choose({ id: 'fmt:best', label: t('bestQuality'), group: 'video', formatId: 'best' }, ctx.title, ctx.key, best);
+       });
+     }
+-    const res = await this.options();
++    // Refresh on each click so a menu opened before playback cannot hide a new stream.
++    const res = await sendInternal<VideoOptionsResult>({
++      kind: 'videoOptions', pageUrl: ctx.pageUrl, title: ctx.title,
++      sources: ctx.sources, postUrl: ctx.postUrl, quickSrc,
++    });
+     if (session !== this.menuSession) return;
+     if (ctx.key !== this.context().key) return this.closeMenu();
++    const pick = res?.options?.[0];
++    if (quickSrc && player === this.current && res?.options.length === 1 && pick?.browserAssist &&
++        pick.group === 'element' && res.matchedSource === quickSrc && player.currentSrc === quickSrc) {
++      return this.choose(pick, ctx.title, ctx.key);
++    }
+     this.renderMenu(ctx.title, ctx.key, res);
+   }
+ 
+@@ -861,7 +859,7 @@ export class VideoButton {
+       this.pill.querySelector('.chev')!.innerHTML = icons.check(14);
+     } else {
+       this.pill.classList.add('err');
+-      label.textContent = r?.error ? t('prismUnavailable') : t('failed');
++      label.textContent = option.browserAssist ? 'Browser assist failed' : r?.error ? t('prismUnavailable') : t('failed');
+       this.pill.title = r?.error ?? t('couldNotReachPrism');
+     }
+     setTimeout(() => {
+diff --git a/extension/src/popup/popup.css b/extension/src/popup/popup.css
+index 8752e09..7877ae1 100644
+--- a/extension/src/popup/popup.css
++++ b/extension/src/popup/popup.css
+@@ -58,3 +58,4 @@ main { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+ }
+ .toast.show { opacity: 1; transform: translate(-50%, 0); }
+ .toast.bad { color: var(--bad); }
++.media-actions { display: grid; gap: 3px; }
+diff --git a/extension/src/popup/popup.ts b/extension/src/popup/popup.ts
+index f6a29f7..5a28510 100644
+--- a/extension/src/popup/popup.ts
++++ b/extension/src/popup/popup.ts
+@@ -1,7 +1,7 @@
+ import { initLanguage, onLanguageChange, setDocumentLanguage, t } from '../shared/i18n';
+ import { api, sendInternal } from '../shared/api';
+ import { icons, prismMark } from '../shared/icons';
+-import { type MediaItem, type StreamFamily, groupStreams, humanSize, variantLabel } from '../shared/media';
++import { displayMediaName, type MediaItem, type StreamFamily, groupStreams, humanSize, variantLabel } from '../shared/media';
+ import type { ActionResult, ConnectionInfo, PopupState } from '../shared/messages';
+ import type { BatchKind } from '../shared/protocol';
+ 
+@@ -83,8 +83,11 @@ function mediaRow(g: StreamFamily): string {
+       : '';
+   return `<div class="media" data-key="${esc(m.key)}">
+     <span class="kind">${kindIcon(m)}</span>
+-    <span class="tx"><span class="name" title="${esc(m.url)}">${esc(m.name)}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
++    <span class="tx"><span class="name" title="${esc(m.url)}">${esc(displayMediaName(m, state?.mediaTitle))}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
++    <span class="media-actions">
+     <button class="btn" data-act="media" data-key="${esc(m.key)}">${icons.download(14)}${t('download')}</button>
++    ${state?.assistKeys?.includes(m.key) ? `<button class="btn ghost" data-act="assist" data-key="${esc(m.key)}" title="Start in Prism and keep the browser open">Browser assist</button>` : ''}
++    </span>
+   </div>`;
+ }
+ 
+@@ -155,6 +158,7 @@ function follow(): void {
+     const s = await sendInternal<PopupState>({ kind: 'popupState', tabId });
+     if (!s || !state) return;
+     state.media = s.media;
++    state.assistKeys = s.assistKeys;
+     renderMedia();
+   }, 700);
+ }
+@@ -179,8 +183,9 @@ async function act(el: HTMLElement): Promise<void> {
+   try {
+     let r: ActionResult | undefined;
+     switch (a) {
++      case 'assist':
+       case 'media':
+-        r = await sendInternal<ActionResult>({ kind: 'downloadMedia', tabId, key: el.dataset.key! });
++        r = await sendInternal<ActionResult>({ kind: 'downloadMedia', tabId, key: el.dataset.key!, browserAssist: a === 'assist' });
+         if (r?.ok) toast(t('sentToPrism'));
+         break;
+       case 'clear':
+diff --git a/extension/src/shared/media.ts b/extension/src/shared/media.ts
+index 227b16f..3ba8908 100644
+--- a/extension/src/shared/media.ts
++++ b/extension/src/shared/media.ts
+@@ -1,3 +1,4 @@
++import { opaqueVideoName, videoTitle } from './titles';
+ import { t } from './i18n';
+ import type { StreamKind } from './protocol';
+ import { fileExtension, filenameFromUrl } from './rules';
+@@ -264,8 +265,26 @@ const MIME_CONTAINERS: Record<string, string> = {
+   'audio/flac': 'FLAC',
+ };
+ 
++function mediaContainer(m: MediaItem): string | undefined {
++  const ext = fileExtension(m.url);
++  if (VIDEO_EXTS.includes(ext) || AUDIO_EXTS.includes(ext)) return ext;
++  return MIME_CONTAINERS[m.mime?.split(';')[0]?.trim().toLowerCase() ?? ''];
++}
++
++export function displayMediaName(m: MediaItem, title?: string): string {
++  const name = videoTitle(title);
++  if (!name || m.kind !== 'video') return m.name;
++  if (/\.(php|aspx?|jsp|cgi)$/i.test(m.name) || opaqueVideoName(m.name)) {
++    const ext = mediaContainer(m);
++    return ext ? name + '.' + ext.toLowerCase() : name;
++  }
++  return m.name;
++}
++
+ /** Second menu line: the file name when the URL has a real one, else the server (CDN URLs end in IDs). */
+-export function mediaDetail(m: MediaItem): string {
++export function mediaDetail(m: MediaItem, title?: string): string {
++  const display = displayMediaName(m, title);
++  if (display !== m.name) return display;
+   if (fileExtension(m.url)) return m.name;
+   try {
+     return new URL(m.url).hostname;
+@@ -277,12 +296,12 @@ export function mediaDetail(m: MediaItem): string {
+ /** Menu label: `720p · MP4 · 5.1 MB`. */
+ export function mediaLabel(m: MediaItem): string {
+   // Container from the extension, else from the MIME type (CDN URLs often have no extension).
+-  const container = fileExtension(m.url) || MIME_CONTAINERS[m.mime?.toLowerCase() ?? ''];
++  const container = mediaContainer(m);
+   const kind = m.kind === 'hls' ? 'HLS' : m.kind === 'dash' ? 'DASH' : container || (m.kind === 'audio' ? t('audio') : t('video'));
+   const parts = [m.quality ?? (m.kind === 'audio' ? t('audio') : m.kind === 'hls' || m.kind === 'dash' ? t('stream') : t('video')), kind];
+   const size = humanSize(m.size);
+   if (size) parts.push(size);
+-  return parts.join(' · ');
++  return [...new Set(parts)].join(' · ');
+ }
+ 
+ /**
+@@ -321,6 +340,8 @@ export function elementMedia(sources: ElementSource[], sniffed: MediaItem[], pag
+ export const MIN_DIRECT_MEDIA_BYTES = 64 * 1024;
+ 
+ export interface MediaItem {
++  /** Player URL before an observed redirect in this tab. */
++  originalUrl?: string;
+   key: string;
+   url: string;
+   kind: MediaKind;
+@@ -349,6 +370,11 @@ export function addMedia(list: MediaItem[], item: MediaItem, maxItems = 100): {
+   const idx = list.findIndex((m) => m.key === item.key);
+   if (idx >= 0) {
+     const prev = list[idx]!;
++    if (item.originalUrl && item.url === prev.url && item.originalUrl !== prev.originalUrl) {
++      const next = list.slice();
++      next[idx] = { ...prev, ...item, size: (item.size ?? 0) > (prev.size ?? 0) ? item.size : prev.size };
++      return { list: next, changed: true };
++    }
+     if ((item.size ?? 0) > (prev.size ?? 0)) {
+       const next = list.slice();
+       next[idx] = { ...prev, size: item.size };
+diff --git a/extension/src/shared/messages.ts b/extension/src/shared/messages.ts
+index 2ef7ece..52a34d7 100644
+--- a/extension/src/shared/messages.ts
++++ b/extension/src/shared/messages.ts
+@@ -14,6 +14,7 @@ export interface ConnectionInfo {
+ }
+ 
+ export interface VideoOption {
++  browserAssist?: boolean;
+   id: string;
+   label: string;
+   detail?: string;
+@@ -26,6 +27,7 @@ export interface VideoOption {
+ }
+ 
+ export interface VideoOptionsResult {
++  matchedSource?: string;
+   source: 'probe' | 'sniffed';
+   /** The page the app read the formats from (the hovered post on a feed); downloads use it. */
+   pageUrl?: string;
+@@ -36,11 +38,11 @@ export interface VideoOptionsResult {
+ 
+ export type InternalMessage =
+   | { kind: 'bypass'; url?: string; ts: number }
+-  | { kind: 'videoOptions'; pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string }
++  | { kind: 'videoOptions'; pageUrl: string; title: string; sources?: ElementSource[]; postUrl?: string; quickSrc?: string }
+   | { kind: 'videoDownload'; pageUrl: string; title: string; option: VideoOption }
+   | { kind: 'popupState'; tabId: number }
+   | { kind: 'refreshStatus' }
+-  | { kind: 'downloadMedia'; tabId: number; key: string }
++  | { kind: 'downloadMedia'; tabId: number; key: string; browserAssist?: boolean }
+   /** The popup's Clear: forget the media found on this tab so far (#234). */
+   | { kind: 'clearMedia'; tabId: number }
+   | { kind: 'collect'; tabId: number; mode: BatchKind; frameId?: number }
+@@ -50,9 +52,11 @@ export type InternalMessage =
+   | { kind: 'saveSettings'; settings: unknown };
+ 
+ export interface PopupState {
++  assistKeys?: string[];
+   connection: ConnectionInfo;
+   media: MediaItem[];
+   state: StoredState;
++  mediaTitle?: string;
+   tabUrl?: string;
+ }
+ 
+diff --git a/extension/src/shared/protocol.ts b/extension/src/shared/protocol.ts
+index 613bd57..42a4206 100644
+--- a/extension/src/shared/protocol.ts
++++ b/extension/src/shared/protocol.ts
+@@ -185,6 +185,7 @@ export interface VideoStream {
+ }
+ 
+ export interface VideoRequest {
++  popupAssist?: boolean;
+   type: 'video';
+   pageUrl: string;
+   title?: string;
+@@ -200,6 +201,7 @@ export interface VideoRequest {
+ }
+ 
+ export interface VideoReply extends OkReply {
++  browserOnly?: boolean;
+   accepted: boolean;
+ }
+ 
+@@ -276,6 +278,7 @@ export interface HostPingReply extends OkReply {
+ }
+ 
+ export type AppRequest =
++  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish'; session?: string; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+   | HelloRequest
+   | DownloadRequest
+   | BatchRequest
+@@ -287,6 +290,7 @@ export type AppRequest =
+   | { type: 'hostPing' };
+ 
+ export interface ReplyMap {
++  browserMedia: OkReply & { session?: string; ready?: boolean };
+   hello: HelloReply;
+   download: DownloadReply;
+   batch: BatchReply;
+diff --git a/extension/src/shared/titles.ts b/extension/src/shared/titles.ts
+index 8d49a09..2ac5ea7 100644
+--- a/extension/src/shared/titles.ts
++++ b/extension/src/shared/titles.ts
+@@ -57,3 +57,29 @@ export function bestTitle(...candidates: Array<string | undefined>): string {
+   }
+   return '';
+ }
++
++const VIDEO_EXT = /\.(mp4|m4v|webm|mov|mkv|avi|ts|m3u8|mpd)$/i;
++
++export function opaqueVideoName(name: string): boolean {
++  const stem = name.replace(VIDEO_EXT, '').trim();
++  return /^(?:(?:video|clip|file)[-_ ]*)?\d+(?:[-_.]\d+)*(?:[-_ ]\d+p)?$/i.test(stem)
++    || /^(?:[a-f\d]{16,}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(stem);
++}
++
++export function videoTitle(...choices: Array<string | undefined>): string {
++  for (const raw of choices) {
++    const s = cleanTitle(raw).replace(/\s*\(\d+\s*[×x]\s*\d+\)$/i, '').replace(VIDEO_EXT, '');
++    if (/^(?:https?:|blob:|player$|video player$|play$)/i.test(s)) continue;
++    if (opaqueVideoName(s) && !/^\d{4}$/.test(s)) continue;
++    const safe = s.replace(/[\\/:*?"<>|\u0000-\u001f\u202a-\u202e\u2066-\u2069]+/g, ' ')
++      .replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
++    if (!isPlaceholderTitle(safe)) return safe;
++  }
++  return '';
++}
++
++export function namedVideo(filename: string, title?: string): string {
++  const ext = filename.match(VIDEO_EXT)?.[0];
++  const name = videoTitle(title);
++  return ext && name && opaqueVideoName(filename) ? name + ext : filename;
++}
+diff --git a/extension/test/assist.test.ts b/extension/test/assist.test.ts
+new file mode 100644
+index 0000000..9872558
+--- /dev/null
++++ b/extension/test/assist.test.ts
+@@ -0,0 +1,39 @@
++import { afterEach, expect, it, vi } from 'vitest';
++import { assist, eligible } from '../src/background/assist';
++import type { MediaItem } from '../src/shared/media';
++
++const request = vi.hoisted(() => vi.fn());
++vi.mock('../src/background/native', () => ({ native: { request } }));
++const page = 'https://player.example/watch';
++const item: MediaItem = { key: 'test', name: 'movie.mp4', kind: 'video', streamKind: 'direct', mime: 'video/mp4', url: 'https://media.example/movie.mp4', ts: Date.now() };
++afterEach(() => { vi.unstubAllGlobals(); request.mockReset(); });
++
++it('restricts browser assistance to direct media in ordinary tabs', () => {
++  const tab = { id: 8, url: page, incognito: false } as chrome.tabs.Tab;
++  expect(eligible(item, page, tab, [])).toBe(true);
++  expect(eligible(item, page, { ...tab, incognito: true }, [])).toBe(false);
++  expect(eligible(item, page, tab, ['media.example'])).toBe(false);
++  expect(eligible({ ...item, streamKind: 'hls' }, page, tab, [])).toBe(false);
++  expect(eligible({ ...item, mime: 'text/html' }, page, tab, [])).toBe(false);
++});
++
++it.each([403, 206, 200])('rejects challenges, partial files and HTML (%i)', async status => {
++  vi.stubGlobal('fetch', vi.fn(async () => new Response('error', { status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'video/mp4' } })));
++  await expect(assist(item, 'movie', page)).rejects.toThrow();
++  expect(request).not.toHaveBeenCalled();
++});
++
++it('streams binary blocks in order without passing browser credentials or the signed URL to Prism', async () => {
++  const bytes = Uint8Array.from({ length: 510123 }, (_, i) => i % 251);
++  vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes, { headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(bytes.length) } })));
++  request.mockResolvedValue({ session: 'test', ready: true });
++  await assist(item, 'movie', page);
++  await vi.waitFor(() => expect(request.mock.calls.at(-1)?.[0].action).toBe('finish'));
++  const calls = request.mock.calls.map(c => c[0]);
++  expect(JSON.stringify(calls)).not.toContain(item.url);
++  const blocks = calls.filter(c => c.action === 'data');
++  expect(blocks.map(c => c.offset)).toEqual([0, 196608, 393216]);
++  const result = blocks.map(c => atob(c.data)).join('');
++  expect(result.length).toEqual(bytes.length);
++  expect(bytes.every((v, i) => result.charCodeAt(i) === v)).toBe(true);
++});
+diff --git a/extension/test/media.test.ts b/extension/test/media.test.ts
+index da47ae9..e4f3abb 100644
+--- a/extension/test/media.test.ts
++++ b/extension/test/media.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { type MediaItem, addMedia, classifyMedia, elementMedia, elementSources, familyKeyOf, groupStreams, humanSize, isIgnoredMediaUrl, linkedinCommentaryPath, linkedinPostPath, mediaDetail, mediaKey, mediaLabel, postUrl, qualityFromUrl, streamHeight, streamRowCount, totalSize, variantLabel, visibleMedia } from '../src/shared/media';
++import { type MediaItem, addMedia, displayMediaName, classifyMedia, elementMedia, elementSources, familyKeyOf, groupStreams, humanSize, isIgnoredMediaUrl, linkedinCommentaryPath, linkedinPostPath, mediaDetail, mediaKey, mediaLabel, postUrl, qualityFromUrl, streamHeight, streamRowCount, totalSize, variantLabel, visibleMedia } from '../src/shared/media';
+ 
+ const LI = 'https://dms.licdn.com/playlist/vid/v2/D5610AQFKo9M0zqY2_g';
+ 
+@@ -292,3 +292,12 @@ describe('stream families (one row per stream, every address kept; Dragonchan12,
+     expect(streamRowCount([master, r720, r1080, item({ url: 'https://cdn.x.test/hls/s1.ts', key: 's1', kind: 'segment' })])).toBe(1);
+   });
+ });
++
++it('uses the player title for PHP endpoints and labels the actual video format', () => {
++  const m = item({ kind: 'video', url: 'https://example.org/remote_control.php?id=314', name: 'remote_control.php', mime: 'video/mp4' });
++  expect(displayMediaName(m, 'Mountain walk')).toBe('Mountain walk.mp4');
++  expect(mediaDetail(m, 'Mountain walk')).toBe('Mountain walk.mp4');
++  expect(mediaLabel(m)).toContain('MP4');
++  expect(mediaLabel({ ...m, mime: 'application/octet-stream' })).not.toContain('PHP');
++  expect(displayMediaName({ ...m, mime: 'application/octet-stream' }, 'Mountain walk')).toBe('Mountain walk');
++});
+diff --git a/extension/test/titles.test.ts b/extension/test/titles.test.ts
+index 654dd14..b5e92ba 100644
+--- a/extension/test/titles.test.ts
++++ b/extension/test/titles.test.ts
+@@ -47,3 +47,19 @@ describe('video titles', () => {
+     expect(bestTitle()).toBe('');
+   });
+ });
++
++import { namedVideo, videoTitle } from '../src/shared/titles';
++
++it('falls back from player IDs to readable titles', () => {
++  expect(videoTitle('123456.mp4 (1920×1080)', 'Video Player', 'Morning walk.mp4')).toBe('Morning walk');
++  expect(videoTitle('e9a56bb5-8d13-404a-9eaa-aaaaaaaaaaaa.mp4', '日落')).toBe('日落');
++  expect(videoTitle('https://example.org/123.mp4', '2024')).toBe('2024');
++});
++
++it('keeps the original format and leaves unrelated names alone', () => {
++  expect(namedVideo('12345.ts', '../Trip: part 1')).toBe('Trip part 1.ts');
++  expect(namedVideo('12345.mp4', 'Trip.mp4')).toBe('Trip.mp4');
++  expect(namedVideo('12345.mp4', 'Player')).toBe('12345.mp4');
++  expect(namedVideo('12345.pdf', 'Trip')).toBe('12345.pdf');
++  expect(namedVideo('Holiday.mov', 'Trip')).toBe('Holiday.mov');
++});
+diff --git a/extension/test/video-probes.test.ts b/extension/test/video-probes.test.ts
+index 47d1755..bc69f20 100644
+--- a/extension/test/video-probes.test.ts
++++ b/extension/test/video-probes.test.ts
+@@ -69,3 +69,41 @@ describe('video button probes', () => {
+     expect(await cookieHeaderFor('https://www.example.com/a.mp4', false)).toBe('sessionid=s1');
+   });
+ });
++
++describe('one-click browser assist', () => {
++  const page = 'https://player.example/watch';
++  const direct = (url: string): MediaItem => ({ key: url, url, kind: 'video', streamKind: 'direct', mime: 'video/mp4', name: 'movie.mp4', ts: 1 });
++  const click = (quickSrc: string) => videoOptions({ pageUrl: page, title: 'movie', quickSrc }, tab(page));
++  it('selects only the active source even with another video in the tab', async () => {
++    const movie = direct('https://cdn.example/movie.mp4?quality=720');
++    media = [direct('https://cdn.example/ad.mp4'), movie];
++    const res = await click(movie.url + '#t=5');
++    expect(res.options).toHaveLength(1);
++    expect(res.options[0]).toMatchObject({ browserAssist: true, group: 'element', stream: { url: movie.url } });
++  });
++  it('matches an observed redirect and sends the final media address', async () => {
++    const originalUrl = 'https://player.example/get_video/42';
++    const movie = { ...direct('https://cdn.example/movie.mp4?quality=720'), originalUrl };
++    media = [direct('https://cdn.example/ad.mp4'), movie];
++    const res = await click(originalUrl);
++    expect(res.matchedSource).toBe(originalUrl);
++    expect(res.options[0]).toMatchObject({ browserAssist: true, stream: { url: movie.url } });
++    const menu = await videoOptions({ pageUrl: page, title: 'movie', sources: [{ url: originalUrl }] }, tab(page));
++    expect(menu.options[0]).toMatchObject({ browserAssist: true, group: 'element', stream: { url: movie.url } });
++  });
++  it('does not auto-select ambiguous redirects or excluded sources', async () => {
++    const originalUrl = 'https://player.example/get_video/42';
++    media = ['one', 'two'].map(name => ({ ...direct('https://cdn.example/' + name), originalUrl }));
++    expect((await click(originalUrl)).matchedSource).toBeUndefined();
++    media = [{ ...direct('https://cdn.example/movie'), originalUrl: 'https://bank.example/play' }];
++    expect((await click('https://bank.example/play')).matchedSource).toBeUndefined();
++  });
++  it('keeps the chooser when the active URL differs or the player uses a blob', async () => {
++    media = [direct('https://cdn.example/movie.mp4?quality=480')];
++    for (const src of ['https://cdn.example/movie.mp4?quality=720', 'blob:https://player.example/abc']) {
++      const res = await click(src);
++      expect(res.options.length).toBeGreaterThan(1);
++      expect(res.options.some(o => o.group === 'element')).toBe(false);
++    }
++  });
++});
+-- 
+2.54.0 (Apple Git-157)
+
