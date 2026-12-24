@@ -2,6 +2,7 @@ import { initLanguage, localizeDocument, onLanguageChange, t } from '../shared/i
 import { api, sendInternal } from '../shared/api';
 import { MOVABLE_KEY, POSITIONS_KEY, type SavedSpots, normalizeSpots, withoutSites } from '../shared/button-position';
 import { prismMark } from '../shared/icons';
+import { ASSIST_KEY, type AssistSettings, clock, minutesOf, normalizeAssist } from '../shared/assist-settings';
 import { QUALITY_KEY, normalizeQuality } from '../shared/quality';
 import type { CaptureSettings } from '../shared/protocol';
 import { DEFAULT_SETTINGS, STATE_KEY, type StoredState, normalizeState } from '../shared/settings';
@@ -171,3 +172,38 @@ $('forget').addEventListener('click', async () => {
   const r = await sendInternal<{ ok: boolean }>({ kind: 'forgetMemory' });
   button.textContent = r?.ok ? t('forgotten') : t('somethingWentWrong');
 });
+
+// ---- browser-assisted downloads: speed, hours, subtitles ---------------------------------
+
+const assistInput = {
+  limit: $<HTMLInputElement>('assistLimit'),
+  scheduled: $<HTMLInputElement>('assistScheduled'),
+  from: $<HTMLInputElement>('assistFrom'),
+  to: $<HTMLInputElement>('assistTo'),
+  subtitles: $<HTMLInputElement>('assistSubtitles'),
+};
+let assistSettings: AssistSettings = normalizeAssist(undefined);
+
+function fillAssist(raw: unknown): void {
+  assistSettings = normalizeAssist(raw);
+  assistInput.limit.value = String(assistSettings.limit);
+  assistInput.scheduled.checked = assistSettings.scheduled;
+  assistInput.from.value = clock(assistSettings.from);
+  assistInput.to.value = clock(assistSettings.to);
+  assistInput.subtitles.checked = assistSettings.subtitles;
+  $('assistHours').hidden = !assistSettings.scheduled;
+}
+
+void api.storage.local.get(ASSIST_KEY).then((r) => fillAssist(r[ASSIST_KEY]));
+for (const input of Object.values(assistInput)) {
+  input.addEventListener('change', () => {
+    fillAssist({
+      limit: Number(assistInput.limit.value),
+      scheduled: assistInput.scheduled.checked,
+      from: minutesOf(assistInput.from.value) ?? assistSettings.from,
+      to: minutesOf(assistInput.to.value) ?? assistSettings.to,
+      subtitles: assistInput.subtitles.checked,
+    });
+    void api.storage.local.set({ [ASSIST_KEY]: assistSettings });
+  });
+}

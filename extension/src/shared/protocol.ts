@@ -280,7 +280,9 @@ export interface HostPingReply extends OkReply {
 }
 
 export type AppRequest =
-  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish'; session?: string; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish' | 'result'; session?: string; resumable?: boolean; unattended?: boolean; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+  /** Saved next to the video once that is finished; `session` or `url` says which download. */
+  | { type: 'subtitles'; session?: string; url?: string; files: SubtitleFile[] }
   | HelloRequest
   | DownloadRequest
   | BatchRequest
@@ -292,7 +294,8 @@ export type AppRequest =
   | { type: 'hostPing' };
 
 export interface ReplyMap {
-  browserMedia: OkReply & { session?: string; ready?: boolean };
+  browserMedia: OkReply & { session?: string; ready?: boolean; offset?: number; resumable?: boolean; state?: 'working' | 'saved' | 'failed' | 'gone'; damaged?: boolean; error?: string };
+  subtitles: OkReply;
   hello: HelloReply;
   download: DownloadReply;
   batch: BatchReply;
@@ -302,4 +305,10 @@ export interface ReplyMap {
   status: StatusReply;
   open: OkReply;
   hostPing: HostPingReply;
+}
+
+export interface SubtitleFile {
+  lang: string;
+  ext: 'vtt' | 'srt';
+  text: string;
 }

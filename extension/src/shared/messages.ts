@@ -37,10 +37,31 @@ export interface SentRef {
 export interface AssistJob {
   id: string;
   title: string;
-  state: 'waiting' | 'running' | 'failed';
+  /** `checking`: Prism has it all and looks whether it plays. */
+  state: 'waiting' | 'running' | 'paused' | 'checking' | 'failed';
   received: number;
   size?: number;
   error?: string;
+  /** While running: it can be paused, and outlives the browser. */
+  canPause?: boolean;
+  /** Waits for this time of day (HH:MM). */
+  startsAt?: string;
+}
+
+/** A page picked from a list, whose video joins the browser downloads. */
+export interface PickedPage {
+  url: string;
+  title: string;
+}
+
+/** What a page's player says about the video it plays (content script → background). */
+export interface PlayingInfo {
+  src: string;
+  score: number;
+  duration: number;
+  /** Videos on the page that count: subtitles found nearby belong to it only when there is one. */
+  videos: number;
+  tracks: Array<{ url: string; lang: string }>;
 }
 
 export interface VideoOptionsResult {
@@ -62,6 +83,9 @@ export type InternalMessage =
   | { kind: 'videoSent'; ref: SentRef }
   | { kind: 'assistCancel'; id: string }
   | { kind: 'assistRetry'; id: string }
+  | { kind: 'assistPause'; id: string }
+  | { kind: 'queuePages'; pages: PickedPage[] }
+  | { kind: 'pickVideos'; tabId: number }
   | { kind: 'forgetMemory' }
   | { kind: 'popupState'; tabId: number }
   | { kind: 'refreshStatus' }

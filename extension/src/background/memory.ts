@@ -7,6 +7,7 @@ import type { SentRef } from '../shared/messages';
 
 const ROUTES_KEY = 'prism.routes';
 const SENT_KEY = 'prism.sent';
+const FILES_KEY = 'prism.files';
 const ROUTE_DAYS = 30;
 const MAX_ROUTES = 200;
 const MAX_SENT = 2000;
@@ -83,7 +84,19 @@ export async function sentAt(ref: SentRef): Promise<number | undefined> {
   return (await readAll<number>(SENT_KEY))[await sentKey(ref)];
 }
 
+/** A file that was saved, by the hash of its size and first bytes. */
+export async function rememberFile(print: string): Promise<void> {
+  await change<number>(FILES_KEY, MAX_SENT, (at) => at, (all) => {
+    all[print] = Date.now();
+  });
+}
+
+/** When this very file was saved, wherever it came from (epoch ms). */
+export async function fileSavedAt(print: string): Promise<number | undefined> {
+  return (await readAll<number>(FILES_KEY))[print];
+}
+
 export async function forgetAll(): Promise<void> {
   await writing;
-  await api.storage.local.remove([ROUTES_KEY, SENT_KEY]);
+  await api.storage.local.remove([ROUTES_KEY, SENT_KEY, FILES_KEY]);
 }

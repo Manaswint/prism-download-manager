@@ -8,7 +8,7 @@ import { IS_FIREFOX, api } from '../shared/api';
 import type { NativeError } from '../shared/correlator';
 import type { ActionResult, InternalMessage, PopupState } from '../shared/messages';
 import { streamRowCount, visibleMedia } from '../shared/media';
-import { initLanguage, onLanguageChange } from '../shared/i18n';
+import { initLanguage, onLanguageChange, t } from '../shared/i18n';
 import { PROTOCOL_VERSION } from '../shared/protocol';
 import { normalizeSettings } from '../shared/settings';
 import { reflectConnection, setTabCount } from './badge';
@@ -23,9 +23,9 @@ import { applyAppSettings, getConnection, getState, markConnected, markFailure, 
 import { latestLinks } from './player';
 import { isAllowedSender } from './sender';
 import { downloadPlayingVideo, initShortcut } from './shortcut';
-import { assistJobs, cancelAssist, initAssistQueue, onAssistChanged, retryAssist } from './assist-queue';
+import { assistJobs, cancelAssist, enqueuePages, initAssistQueue, onAssistChanged, pauseAssist, pickedPages, retryAssist, runQueue } from './assist-queue';
 import { forgetAll, sentAt } from './memory';
-import { downloadMedia, sendVideo, videoOptions } from './video';
+import { downloadMedia, sendPickedPage, sendVideo, videoOptions } from './video';
 
 export { isAllowedSender };
 
@@ -56,7 +56,7 @@ if (IS_FIREFOX) initFirefoxCapture();
 else initChromiumCapture();
 initMenus();
 initShortcut();
-initAssistQueue();
+initAssistQueue(sendPickedPage);
 onAssistChanged(() => {
   api.runtime.sendMessage({ kind: 'assistChanged', jobs: assistJobs() }).catch(() => {});
 });
@@ -95,7 +95,9 @@ api.runtime.onStartup.addListener(() => {
 });
 api.alarms?.create('prism-watchdog', { periodInMinutes: 1 });
 api.alarms?.onAlarm.addListener((a) => {
-  if (a.name === 'prism-watchdog') helloQuietly();
+  if (a.name !== 'prism-watchdog') return;
+  helloQuietly();
+  void runQueue();
 });
 // Worker (re)start: open the port right away so the first capture is warm.
 helloQuietly();
@@ -114,8 +116,20 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
     case 'videoSent':
       return sender.tab?.incognito ? undefined : sentAt(msg.ref);
     case 'assistCancel':
-      cancelAssist(msg.id);
+      await cancelAssist(msg.id);
       return { ok: true } satisfies ActionResult;
+    case 'assistPause':
+      await pauseAssist(msg.id);
+      return { ok: true } satisfies ActionResult;
+    case 'queuePages': {
+      const pages = await pickedPages(msg.pages, sender.tab);
+      if (!pages.length) return { ok: false, error: t('nothingFound') } satisfies ActionResult;
+      return { ok: true, count: await enqueuePages(pages) } satisfies ActionResult;
+    }
+    case 'pickVideos': {
+      const r = (await api.tabs.sendMessage(msg.tabId, { kind: 'startPicking' }, { frameId: 0 }).catch(() => undefined)) as ActionResult | undefined;
+      return r?.count ? r : ({ ok: false, error: t('nothingFound') } satisfies ActionResult);
+    }
     case 'assistRetry':
       await retryAssist(msg.id);
       return { ok: true } satisfies ActionResult;
@@ -194,5 +208,7 @@ Object.assign(globalThis, {
     downloadPlayingVideo,
     hello,
     actionTimeout,
+    runQueue,
+    assistJobs,
   },
 });

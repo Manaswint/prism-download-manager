@@ -417,7 +417,7 @@
     "message": "Browser downloads"
   },
   "keepBrowserOpen": {
-    "message": "Keep the browser open until they finish."
+    "message": "Keep the browser open. If it closes, they go on when it opens again."
   },
   "preferredQuality": {
     "message": "Quality for one click"
@@ -439,5 +439,80 @@
   },
   "forgotten": {
     "message": "Forgotten"
+  },
+  "pause": {
+    "message": "Pause"
+  },
+  "resume": {
+    "message": "Resume"
+  },
+  "startNow": {
+    "message": "Start now"
+  },
+  "paused": {
+    "message": "Paused"
+  },
+  "checkingFile": {
+    "message": "Checking the file…"
+  },
+  "startsAt": {
+    "message": "Starts at $value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "sameFile": {
+    "message": "You already downloaded this very file on $value1$. Try again to download it anyway.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "pickVideos": {
+    "message": "Pick videos on this page"
+  },
+  "pickVideosHint": {
+    "message": "Tick several videos in a list. Each page opens briefly in a small window when its turn comes."
+  },
+  "pickHint": {
+    "message": "Click the videos you want"
+  },
+  "videosPicked": {
+    "message": "$value1$ selected",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectAll": {
+    "message": "Select all"
+  },
+  "assistLimit": {
+    "message": "Browser download speed limit (KB/s)"
+  },
+  "assistLimitHint": {
+    "message": "For downloads the browser fetches for Prism, so the video you watch keeps playing. 0 = no limit."
+  },
+  "assistScheduled": {
+    "message": "Start browser downloads at set hours"
+  },
+  "assistScheduledHint": {
+    "message": "New ones wait in line until then. The computer must be awake and the browser open."
+  },
+  "hoursFrom": {
+    "message": "From"
+  },
+  "hoursTo": {
+    "message": "Until"
+  },
+  "saveSubtitles": {
+    "message": "Save subtitles next to the video"
+  },
+  "saveSubtitlesHint": {
+    "message": "When the page's player offers them as files."
   }
 }

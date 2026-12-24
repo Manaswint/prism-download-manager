@@ -1,5 +1,7 @@
 import { setCloseGuard } from './close-guard';
+import { mainVideo } from './main-video';
 import { pageTitle } from './page-title';
+import { startPicking } from './picker';
 /** Content script (all frames, document_start): bypass modifier + video button. */
 import { api } from '../shared/api';
 import { MOVABLE_KEY, POSITIONS_KEY, normalizeSpots, siteHost, spotFor, withSpot } from '../shared/button-position';
@@ -70,6 +72,8 @@ if (!window.__prismContentLoaded) {
     if (msg?.kind === 'pageVideoTitle') { sendResponse(pageTitle()); return false; }
     if (msg?.kind === 'assistGuard') { setCloseGuard(!!(msg as { on?: boolean }).on); return false; }
     if (msg?.kind === 'playingVideo') { sendResponse(button.playingScore()); return false; }
+    if (msg?.kind === 'mainVideo') { sendResponse(mainVideo(msg as { play?: boolean; src?: string })); return false; }
+    if (msg?.kind === 'startPicking') { sendResponse({ ok: true, count: startPicking() }); return false; }
     if (msg?.kind === 'downloadPlaying') { sendResponse({ ok: button.downloadPlaying() }); return false; }
     if (msg?.kind !== 'showVideoMenu') return false;
     sendResponse({ ok: button.openForContextMenu() });

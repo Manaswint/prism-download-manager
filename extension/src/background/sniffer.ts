@@ -77,6 +77,7 @@ function persist(tabId: number): void {
 }
 
 export function clearTab(tabId: number, keepUrl?: string): void {
+  captions.delete(tabId);
   const cur = tabs.get(tabId) ?? [];
   const kept = keepUrl ? cur.filter((m) => m.url === keepUrl) : [];
   tabs.set(tabId, kept);
@@ -106,6 +107,17 @@ function header(headers: chrome.webRequest.HttpHeader[] | undefined, name: strin
  */
 const REDIRECT_TTL_MS = 15_000;
 const redirects = new Map<string, { tab: number; frame: number; from: string; at: number }>();
+
+/** Subtitle files each tab's pages asked for: scripts fetch them where the player has no `<track>`. */
+const captions = new Map<number, Set<string>>();
+export const tabCaptions = (tabId: number): string[] => [...(captions.get(tabId) ?? [])];
+
+function noteCaption(tabId: number, url: string): void {
+  if (!/^https:[^?#]+\.(?:vtt|srt)(?:[?#]|$)/i.test(url)) return;
+  const known = captions.get(tabId) ?? new Set();
+  if (known.size < 20) captions.set(tabId, known.add(url));
+}
+
 const redirectKey = (tab: number, frame: number, url: string) => JSON.stringify([tab, frame, url]);
 
 /** A new document in a frame (the whole tab for the top one): its earlier redirects are over. */
@@ -129,6 +141,7 @@ export function initSniffer(): void {
   api.webRequest.onHeadersReceived.addListener(
     (d) => {
       if (d.tabId < 0 || d.statusCode < 200 || d.statusCode >= 300) return;
+      noteCaption(d.tabId, d.url);
       if (isIgnoredMediaUrl(d.url)) return;
       const contentType = header(d.responseHeaders, 'content-type');
       const cls = classifyMedia({ url: d.url, contentType, resourceType: d.type });
@@ -185,6 +198,7 @@ export function initSniffer(): void {
   api.tabs.onRemoved.addListener((tabId) => {
     forgetRedirects(tabId);
     tabs.delete(tabId);
+    captions.delete(tabId);
     pages.delete(tabId);
     session?.remove(keyFor(tabId)).catch(() => {});
   });

@@ -96,13 +96,22 @@ function assistSection(jobs: AssistJob[]): string {
   if (!jobs.length) return '';
   const row = (j: AssistJob) => {
     const part = j.size ? Math.min(100, Math.floor((j.received / j.size) * 100)) : undefined;
-    const meta = j.state === 'waiting' ? t('queued') : j.state === 'failed' ? (j.error ?? t('failed')) :
-      [part === undefined ? '' : `${part}%`, [humanSize(j.received), humanSize(j.size)].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') || t('sending');
+    const progress = [part === undefined ? '' : `${part}%`, [humanSize(j.received), humanSize(j.size)].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+    const meta = {
+      waiting: j.startsAt ? t('startsAt', j.startsAt) : t('queued'),
+      running: progress || t('sending'),
+      paused: [t('paused'), progress].filter(Boolean).join(' · '),
+      checking: t('checkingFile'),
+      failed: j.error ?? t('failed'),
+    }[j.state];
+    const button = (act: string, label: string, ghost = false) => `<button class="btn${ghost ? ' ghost' : ''}" data-act="${act}" data-id="${esc(j.id)}">${label}</button>`;
+    const main = j.state === 'failed' ? button('job-retry', t('retry')) : j.state === 'paused' ? button('job-retry', t('resume')) :
+      j.startsAt ? button('job-retry', t('startNow')) : j.canPause ? button('job-pause', t('pause')) : '';
     return `<div class="media job ${j.state}">
       <span class="tx"><span class="name" title="${esc(j.title)}">${esc(j.title)}</span><span class="meta" title="${esc(meta)}">${esc(meta)}</span>${
-        j.state === 'running' ? `<progress max="100"${part === undefined ? '' : ` value="${part}"`}></progress>` : ''}</span>
-      <span class="media-actions">${j.state === 'failed' ? `<button class="btn" data-act="job-retry" data-id="${j.id}">${t('retry')}</button>` : ''}
-      <button class="btn ghost" data-act="job-cancel" data-id="${j.id}">${j.state === 'failed' ? t('clearMedia') : t('cancel')}</button></span>
+        j.state === 'running' || (j.state === 'paused' && part !== undefined) ? `<progress max="100"${part === undefined ? '' : ` value="${part}"`}></progress>` : ''}</span>
+      <span class="media-actions">${main}
+      ${j.state === 'checking' ? '' : button('job-cancel', j.state === 'failed' ? t('clearMedia') : t('cancel'), true)}</span>
     </div>`;
   };
   return `<h2>${t('browserDownloads')} <span class="count">${jobs.length}</span></h2><p class="muted small hint">${t('keepBrowserOpen')}</p><div class="list">${jobs.map(row).join('')}</div>`;
@@ -151,6 +160,7 @@ function render(): void {
       <button class="btn" data-act="collect" data-mode="links">${icons.link(18)}${t('allLinks')}</button>
       <button class="btn" data-act="collect" data-mode="images">${icons.image(18)}${t('allImages')}</button>
       <button class="btn" data-act="collect" data-mode="videos">${icons.film(18)}${t('allVideos')}</button>
+      <button class="btn wide" data-act="pick" title="${esc(t('pickVideosHint'))}">${icons.film(18)}${t('pickVideos')}</button>
     </section>
     <footer class="foot">
       <button class="btn ghost" data-act="open">${prismMark(16)}${t('openPrism')}</button>
@@ -217,8 +227,13 @@ async function act(el: HTMLElement): Promise<void> {
         if (r?.ok) toast(r.queued ? t('queued') : t('sentToPrism'));
         break;
       case 'job-cancel':
+      case 'job-pause':
       case 'job-retry':
-        r = await sendInternal<ActionResult>({ kind: a === 'job-retry' ? 'assistRetry' : 'assistCancel', id: el.dataset.id! });
+        r = await sendInternal<ActionResult>({ kind: a === 'job-retry' ? 'assistRetry' : a === 'job-pause' ? 'assistPause' : 'assistCancel', id: el.dataset.id! });
+        break;
+      case 'pick':
+        r = await sendInternal<ActionResult>({ kind: 'pickVideos', tabId });
+        if (r?.ok) window.close();
         break;
       case 'clear':
         r = await sendInternal<ActionResult>({ kind: 'clearMedia', tabId });

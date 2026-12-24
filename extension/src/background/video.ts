@@ -1,8 +1,10 @@
 import { tabVideoTitle } from './page-title';
 import { eligible } from './assist';
 import { enqueueAssist } from './assist-queue';
+import { ASSIST_KEY, normalizeAssist } from '../shared/assist-settings';
+import { subtitlesFor } from './page-player';
 import { type SentRef } from '../shared/messages';
-import { rememberRoute, rememberSent, routeFor } from './memory';
+import { rememberRoute, rememberSent, routeFor, sentAt } from './memory';
 import { t } from '../shared/i18n';
 /** Floating video button + popup media actions. */
 import type { NativeError } from '../shared/correlator';
@@ -194,7 +196,9 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
   const incognito = !!tab?.incognito;
   const page = tab?.url ?? pageUrl;
   const done = () => void (incognito ? undefined : rememberSent(sent));
-  const throughBrowser = async (m: MediaItem) => ({ queued: await enqueueAssist(m, title, pageUrl, tab?.id, done) });
+  // Known to be sent before, and chosen all the same: don't ask a second time.
+  const again = !incognito && !!sent && (await sentAt(sent)) !== undefined;
+  const throughBrowser = async (m: MediaItem) => ({ queued: await enqueueAssist(m, title, pageUrl, { onDone: done, again, ...(tab ? { tab } : {}) }) });
   title = permalinkTitle(tab?.url) || permalinkTitle(pageUrl) || videoTitle(title) || await tabVideoTitle(tab) || title;
   if (option.browserAssist) {
     const hit = tab?.id === undefined ? undefined : (await getTabMedia(tab.id)).find(m => m.url === option.stream?.url);
@@ -250,7 +254,10 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
         userAgent: userAgent(),
         incognito,
       };
-  if (popupMedia) msg.popupAssist = true;
+  if (popupMedia) {
+    msg.popupAssist = true;
+    void sendSubtitles(popupMedia, tab);
+  }
   const reply = await native.request(msg, { timeoutMs: popupMedia ? DIRECT_FIRST_TIMEOUT_MS : actionTimeout() });
   if (popupMedia && reply.accepted === false && reply.browserOnly === true) {
     const r = await throughBrowser(popupMedia);
@@ -261,6 +268,35 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
   if (popupMedia && reply.verified) await rememberRoute(page, 'direct');
   done();
   return {};
+}
+
+/** For a file the app fetches itself; it keeps them until the video is there. */
+async function sendSubtitles(m: MediaItem, tab: chrome.tabs.Tab | undefined): Promise<void> {
+  try {
+    if (!normalizeAssist((await api.storage.local.get(ASSIST_KEY))[ASSIST_KEY]).subtitles) return;
+    const files = await subtitlesFor(tab, m);
+    if (files.length) await native.request({ type: 'subtitles', url: m.url, files }, { timeoutMs: 10000 });
+  } catch (e) {
+    console.debug('[prism] no subtitles:', e);
+  }
+}
+
+/**
+ * A page picked from a list, as far as the app can fetch its video itself: by the page's address on
+ * the sites it knows, else by the stream found on the opened page. False: not without the browser.
+ */
+export async function sendPickedPage(media: MediaItem | undefined, page: string, title: string, tab?: chrome.tabs.Tab): Promise<boolean> {
+  if (media) {
+    if (media.streamKind === 'direct') return false;
+    await sendVideo(page, title, option(media, 'stream', title), tab);
+    return true;
+  }
+  if (!isVideoSite(page, (await getState()).settings.videoSites)) return false;
+  const res = await videoOptions({ pageUrl: page, title, quick: true }, undefined);
+  const pick = res.options.find((o) => o.id === res.pickId) ?? res.options.find((o) => o.group === 'video');
+  if (!pick) throw new Error(res.notice ?? t('videoNoFormats'));
+  await sendVideo(res.pageUrl ?? page, res.title ?? title, pick, undefined);
+  return true;
 }
 
 const sentRef = (m: MediaItem, page: string, title = ''): SentRef => ({ page, title, src: m.originalUrl ?? m.url });

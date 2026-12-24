@@ -417,7 +417,7 @@
     "message": "دانلودهای مرورگر"
   },
   "keepBrowserOpen": {
-    "message": "تا پایان آن‌ها مرورگر را باز نگه دارید."
+    "message": "مرورگر را باز نگه دارید. اگر بسته شود، با باز شدن دوباره ادامه می‌یابند."
   },
   "preferredQuality": {
     "message": "کیفیت برای یک کلیک"
@@ -439,5 +439,80 @@
   },
   "forgotten": {
     "message": "فراموش شد"
+  },
+  "pause": {
+    "message": "مکث"
+  },
+  "resume": {
+    "message": "ادامه"
+  },
+  "startNow": {
+    "message": "شروع همین حالا"
+  },
+  "paused": {
+    "message": "متوقف‌شده"
+  },
+  "checkingFile": {
+    "message": "در حال بررسی فایل…"
+  },
+  "startsAt": {
+    "message": "شروع در $value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "sameFile": {
+    "message": "همین فایل را در $value1$ دانلود کرده‌اید. برای دانلود دوباره، باز امتحان کنید.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "pickVideos": {
+    "message": "انتخاب ویدیوهای این صفحه"
+  },
+  "pickVideosHint": {
+    "message": "چند ویدیو را از فهرست انتخاب کنید. هر صفحه در نوبت خود کوتاه در پنجره‌ای کوچک باز می‌شود."
+  },
+  "pickHint": {
+    "message": "روی ویدیوهای دلخواه کلیک کنید"
+  },
+  "videosPicked": {
+    "message": "$value1$ مورد انتخاب شد",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectAll": {
+    "message": "انتخاب همه"
+  },
+  "assistLimit": {
+    "message": "محدودیت سرعت دانلود مرورگر (KB/s)"
+  },
+  "assistLimitHint": {
+    "message": "برای دانلودهایی که مرورگر برای Prism می‌گیرد، تا ویدیوی در حال تماشا قطع نشود. 0 = بدون محدودیت."
+  },
+  "assistScheduled": {
+    "message": "شروع دانلودهای مرورگر در ساعت‌های معین"
+  },
+  "assistScheduledHint": {
+    "message": "دانلودهای جدید تا آن زمان در صف می‌مانند. رایانه باید بیدار و مرورگر باز باشد."
+  },
+  "hoursFrom": {
+    "message": "از"
+  },
+  "hoursTo": {
+    "message": "تا"
+  },
+  "saveSubtitles": {
+    "message": "ذخیرهٔ زیرنویس در کنار ویدیو"
+  },
+  "saveSubtitlesHint": {
+    "message": "وقتی پخش‌کنندهٔ صفحه آن‌ها را به‌صورت فایل ارائه کند."
   }
 }

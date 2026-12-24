@@ -417,7 +417,7 @@
     "message": "ブラウザー経由のダウンロード"
   },
   "keepBrowserOpen": {
-    "message": "完了するまでブラウザーを閉じないでください。"
+    "message": "ブラウザーを開いたままにしてください。閉じた場合は、次に開いたときに続きから再開します。"
   },
   "preferredQuality": {
     "message": "ワンクリック時の画質"
@@ -439,5 +439,80 @@
   },
   "forgotten": {
     "message": "消去しました"
+  },
+  "pause": {
+    "message": "一時停止"
+  },
+  "resume": {
+    "message": "再開"
+  },
+  "startNow": {
+    "message": "今すぐ開始"
+  },
+  "paused": {
+    "message": "一時停止中"
+  },
+  "checkingFile": {
+    "message": "ファイルを確認中…"
+  },
+  "startsAt": {
+    "message": "$value1$ に開始",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "sameFile": {
+    "message": "このファイルは $value1$ にダウンロード済みです。もう一度実行するとダウンロードします。",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "pickVideos": {
+    "message": "このページの動画を選ぶ"
+  },
+  "pickVideosHint": {
+    "message": "一覧から複数の動画を選びます。順番が来ると、各ページが小さなウィンドウで一時的に開きます。"
+  },
+  "pickHint": {
+    "message": "ダウンロードする動画をクリック"
+  },
+  "videosPicked": {
+    "message": "$value1$ 件を選択中",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "selectAll": {
+    "message": "すべて選択"
+  },
+  "assistLimit": {
+    "message": "ブラウザー経由の速度制限 (KB/s)"
+  },
+  "assistLimitHint": {
+    "message": "ブラウザーが Prism のために取得するダウンロード用です。視聴中の動画が途切れにくくなります。0 = 無制限。"
+  },
+  "assistScheduled": {
+    "message": "決まった時間帯にブラウザー経由で開始"
+  },
+  "assistScheduledHint": {
+    "message": "新しいダウンロードはその時間まで待機します。コンピューターが起動し、ブラウザーが開いている必要があります。"
+  },
+  "hoursFrom": {
+    "message": "開始"
+  },
+  "hoursTo": {
+    "message": "終了"
+  },
+  "saveSubtitles": {
+    "message": "字幕を動画と同じ場所に保存"
+  },
+  "saveSubtitlesHint": {
+    "message": "ページのプレーヤーが字幕ファイルを提供している場合。"
   }
 }
