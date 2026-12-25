@@ -51,6 +51,8 @@ export const VIDEO_BUTTON_CSS = `
   outline: 2px solid #b8c3ff; outline-offset: 2px;
 }
 .pill .label { font-weight: 600; }
+.pill .q { font-weight: 600; font-variant-numeric: tabular-nums; color: #b8c3ff; }
+.pill .q[hidden] { display: none; }
 .pill .chev { opacity: .7; display: inline-flex; transition: transform .15s ease; }
 .pill[aria-expanded="true"] .chev { transform: rotate(180deg); }
 .pill.done { border-color: rgba(79,224,163,.55); }
@@ -92,6 +94,15 @@ export const VIDEO_BUTTON_CSS = `
 .wrap.compact .pill .label, .wrap.compact .pill .chev { display: none; }
 .wrap.compact .prism-mark { width: 20px; height: 20px; }
 .wrap.compact .grip { display: none; }
+/* The quality hangs from the round button's lower edge; the menu leaves room for it. */
+.wrap.compact .pill { position: relative; }
+.wrap.compact .pill .q {
+  position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%);
+  padding: 1px 5px; border-radius: 7px; font-size: 10.5px; line-height: 13px; letter-spacing: 0;
+  color: #f3f5fb; background: #1c1f29; border: 1px solid rgba(255,255,255,.18);
+}
+.wrap.compact .menu { top: calc(100% + 12px); }
+.wrap.compact .menu.up { top: auto; bottom: calc(100% + 8px); }
 .wrap.compact .dismiss {
   position: absolute; top: -6px; left: -6px; width: 18px; height: 18px;
   opacity: 0; transform: scale(.7); transition: opacity .12s ease, transform .12s ease;

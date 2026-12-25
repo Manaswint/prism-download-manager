@@ -245,7 +245,7 @@ export class VideoButton {
     this.wrap.lang = getLanguage();
     this.wrap.dir = isRtl() ? 'rtl' : 'ltr';
     const dl = t('downloadThisVideo');
-    this.pill.setAttribute('aria-label', dl);
+    this.pill.setAttribute('aria-label', [dl, this.pill.querySelector('.q')?.textContent].filter(Boolean).join(' · '));
     this.pill.title = dl;
     const label = this.pill.querySelector('.label');
     if (label) label.textContent = t('download');
@@ -383,7 +383,7 @@ export class VideoButton {
       <div class="controls">
         <span class="grip glass" aria-hidden="true" title="${t('dragToMove')}"></span>
         <button class="pill glass" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${t('downloadThisVideo')}" title="${t('downloadThisVideo')}">
-          ${prismMark(18)}<span class="label">${t('download')}</span><span class="chev">${icons.chevronDown(14)}</span>
+          ${prismMark(18)}<span class="q" dir="ltr" hidden></span><span class="label">${t('download')}</span><span class="chev">${icons.chevronDown(14)}</span>
         </button>
         <button class="dismiss glass" type="button" aria-label="${t('hidePrismForVideo')}" title="${t('hidePrismUntilReload')}">
           ${icons.close(16)}
@@ -591,8 +591,10 @@ export class VideoButton {
   private show(v: HTMLVideoElement, identity: string | undefined): void {
     this.ensureHost();
     this.attach();
+    this.watchQuality(v);
     this.current = v;
     this.currentIdentity = identity;
+    this.showQuality();
     this.follow(v);
     // No reading of qualities until the menu is opened: a probe carries the user's cookies to
     // yt-dlp, and a session used outside the browser while merely hovering got accounts locked.
@@ -617,12 +619,34 @@ export class VideoButton {
     this.resetMenu();
     this.wrap.classList.remove('show');
     this.wrap.inert = true;
+    this.watchQuality(null);
     this.current = null;
     this.currentIdentity = undefined;
     this.contextOnly = false;
     this.overUi = false;
     this.resize?.disconnect();
     this.detachSoon();
+  }
+
+  /** The quality that is playing, on the button. A stream that adapts changes it as it plays. */
+  private showQuality = (): void => {
+    const v = this.current;
+    if (!v || !this.host) return;
+    const quality = qualityOfSize(v.videoWidth, v.videoHeight);
+    const badge = this.pill.querySelector<HTMLElement>('.q')!;
+    if (badge.textContent === (quality ?? '')) return;
+    badge.textContent = quality ?? '';
+    badge.hidden = !quality;
+    this.pill.setAttribute('aria-label', [t('downloadThisVideo'), quality].filter(Boolean).join(' · '));
+    // The full-size button is as wide as its text.
+    if (this.wrap.classList.contains('show') && !this.dragging) this.position();
+  };
+
+  private watchQuality(v: HTMLVideoElement | null): void {
+    for (const e of ['loadedmetadata', 'resize', 'emptied']) {
+      this.current?.removeEventListener(e, this.showQuality);
+      v?.addEventListener(e, this.showQuality);
+    }
   }
 
   private follow(v: HTMLVideoElement): void {
