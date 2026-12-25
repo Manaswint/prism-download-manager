@@ -152,6 +152,8 @@ export function initSniffer(): void {
       const redirect = redirects.get(redirectKey(d.tabId, d.frameId, d.url));
       const originalUrl = (req?.tabId === d.tabId && req.frameId === d.frameId && req.url === d.url
         ? req.originalUrl : undefined) ?? (redirect && Date.now() - redirect.at < REDIRECT_TTL_MS ? redirect.from : undefined);
+      // The player's own address names the quality more often than the signed one it leads to.
+      const quality = (originalUrl && qualityFromUrl(originalUrl)) || qualityFromUrl(d.url);
       const headers: Record<string, string> = {};
       if (req?.referer) headers.Referer = req.referer;
       if (req?.origin) headers.Origin = req.origin;
@@ -166,7 +168,7 @@ export function initSniffer(): void {
         ts: Date.now(),
         ...(contentType ? { mime: contentType.split(';')[0]!.trim() } : {}),
         ...(size !== undefined && cls.kind !== 'hls' && cls.kind !== 'dash' ? { size } : {}),
-        ...(qualityFromUrl(d.url) ? { quality: qualityFromUrl(d.url)! } : {}),
+        ...(quality ? { quality } : {}),
         ...(Object.keys(headers).length ? { headers } : {}),
         ...((d as { documentUrl?: string }).documentUrl || (d as { initiator?: string }).initiator
           ? { frameUrl: (d as { documentUrl?: string }).documentUrl ?? (d as { initiator?: string }).initiator! }

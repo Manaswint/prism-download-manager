@@ -35,6 +35,9 @@ export function streamOf(m: MediaItem): VideoStream {
 
 const rank = (m: MediaItem) => (m.kind === 'hls' || m.kind === 'dash' ? 0 : m.kind === 'video' ? 1 : 2);
 
+/** With the quality the player shows, when it is known: the address may name another or none. */
+const named = (m: MediaItem | undefined, quality: string | undefined): MediaItem | undefined => (m && quality ? { ...m, quality } : m);
+
 const option = (m: MediaItem, group: VideoOption['group'], title?: string): VideoOption => ({ id: `s:${m.key}`, label: mediaLabel(m), detail: mediaDetail(m, title), group, stream: streamOf(m) });
 
 /** At most this many manifests are read for their qualities per menu, each for at most this long:
@@ -120,10 +123,10 @@ export async function videoOptions(
   // contain unrelated ads and other players. Never guess based on size or order.
   if (msg.quickSrc && tab?.id !== undefined) {
     const media = visibleMedia(await getTabMedia(tab.id));
-    const playing = playingMedia(media, msg.quickSrc);
+    const playing = named(playingMedia(media, msg.quickSrc), msg.sources?.find((s) => s.url === msg.quickSrc)?.quality);
     if (playing && eligible(playing, msg.pageUrl, tab, st.settings.excludedSites)) {
       // Another quality only if the player itself lists it and the browser has seen it as media.
-      const own = preferred ? (msg.sources ?? []).map((s) => playingMedia(media, s.url)).filter((m) => m !== undefined) : [];
+      const own = preferred ? (msg.sources ?? []).flatMap((s) => named(playingMedia(media, s.url), s.quality) ?? []) : [];
       const usable = own.filter((m) => eligible(m, msg.pageUrl, tab, st.settings.excludedSites));
       const best = preferredOption(usable.map((m) => option(m, 'element')), preferred);
       const hit = usable.find((m) => `s:${m.key}` === best?.id) ?? playing;
@@ -220,7 +223,7 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
     }
     if (!hit && playerLink) throw new Error(PLAY_FIRST);
     if (hit && (playerLink || eligible(hit, pageUrl, tab, excluded))) {
-      option = { ...option, stream: streamOf(hit) };
+      option = { ...option, stream: streamOf(named(hit, option.stream.quality)!) };
       if (eligible(hit, pageUrl, tab, excluded)) popupMedia = hit;
     }
   }

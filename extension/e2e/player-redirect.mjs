@@ -37,7 +37,7 @@ const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: rea
   const url = new URL(req.url, `https://${req.headers.host}`);
   hits.push(`${url.hostname}${url.pathname}`);
   if (url.pathname.includes('/get_video/')) {
-    return res.writeHead(302, { Location: `${CDN}/remote_control.php?time=${++signed}&file=${url.pathname.split('/')[2]}`, 'Cache-Control': 'no-store' }).end();
+    return res.writeHead(302, { Location: `${CDN}/remote_control.php?sign=9ca240bd&time=${++signed}&file=${url.pathname.split('/')[2]}`, 'Cache-Control': 'no-store' }).end();
   }
   if (url.pathname === '/remote_control.php') {
     // Only the extension's own requests: the player's carry a Referer.
@@ -182,9 +182,52 @@ try {
     await click();
     assert.ok(await pill.evaluate((el) => el.classList.contains('sent')));
     await until(async () => /already sent/.test(await menu.innerText()), 'the note in the menu');
+    // The address says nothing about the size, or something wrong: the picture does.
+    assert.match(await menu.innerText(), /360p · WEBM/);
     assert.equal((await files()).length, before);
     await page.keyboard.press('Escape');
     await forget();
+  });
+
+  await step('the button shows the quality that is playing, and follows it', async () => {
+    const badge = pill.locator('.q');
+    const setStyle = async (style) => {
+      await sw.evaluate(async (s) => {
+        const st = (await chrome.storage.local.get('prism.state'))['prism.state'] ?? {};
+        await chrome.storage.local.set({ 'prism.state': { ...st, settings: { ...st.settings, videoButtonStyle: s } } });
+      }, style);
+      await page.locator(`[data-prism-video-button] .wrap${style === 'compact' ? '.compact' : ':not(.compact)'}`).waitFor({ state: 'attached' });
+    };
+    await hover();
+    assert.equal(await badge.innerText(), '360p');
+    assert.match(await pill.getAttribute('aria-label'), /360p$/);
+    const shot = async (name) => process.env.PRISM_E2E_BUTTON_SHOTS && page.screenshot({ path: join(process.env.PRISM_E2E_BUTTON_SHOTS, `${name}.png`), clip: { x: 340, y: 0, width: 320, height: 160 } });
+    await shot('full');
+    // The player switches to a larger picture while the button shows.
+    await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 });
+      const g = c.getContext('2d');
+      globalThis.__draw = setInterval(() => { g.fillStyle = `hsl(${Date.now() / 20 % 360} 40% 40%)`; g.fillRect(0, 0, 1920, 1080); }, 50);
+      const v = document.getElementById('v');
+      v.srcObject = c.captureStream(20);
+      return v.play();
+    });
+    await hover();
+    await until(async () => (await badge.innerText()) === '1080p', 'the new quality');
+    await setStyle('compact');
+    await hover();
+    assert.ok(await badge.isVisible(), 'no quality on the small button');
+    await shot('compact');
+    await pill.click({ modifiers: ['Shift'] });
+    await sleep(300);
+    const [b, m] = [await badge.boundingBox(), await menu.boundingBox()];
+    assert.ok(b.y + b.height <= m.y || b.y >= m.y + m.height, 'the menu covers the quality');
+    await page.keyboard.press('Escape');
+    await setStyle('full');
+    await page.evaluate(() => { clearInterval(__draw); const v = document.getElementById('v'); v.srcObject = null; v.load(); });
+    await play();
+    await hover();
+    await until(async () => (await badge.innerText()) === '360p', 'the first quality again');
   });
 
   await step('it still works after the player asked for a newly signed link', async () => {
