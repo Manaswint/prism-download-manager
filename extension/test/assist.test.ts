@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assist, eligible } from '../src/background/assist';
 import type { MediaItem } from '../src/shared/media';
 
@@ -36,4 +36,47 @@ it('streams binary blocks in order without passing browser credentials or the si
   const result = blocks.map(c => atob(c.data)).join('');
   expect(result.length).toEqual(bytes.length);
   expect(bytes.every((v, i) => result.charCodeAt(i) === v)).toBe(true);
+});
+
+describe('a connection that drops', () => {
+  const bytes = Uint8Array.from({ length: 500000 }, (_, i) => i % 249);
+  const broken = (from: number, to: number, headers: Record<string, string>, status = 200) => {
+    let sent = false;
+    return new Response(new ReadableStream({
+      pull(c) {
+        if (sent) return c.error(new TypeError('network error'));
+        sent = true;
+        c.enqueue(bytes.slice(from, to));
+      },
+    }), { status, headers });
+  };
+  const head = { 'Content-Type': 'video/mp4', 'Content-Length': '500000', ETag: '"a"' };
+  const received = () => request.mock.calls.map(c => c[0]).filter(c => c.action === 'data').map(c => atob(c.data)).join('');
+
+  it('continues with the rest of the same file', async () => {
+    const fetched = vi.fn()
+      .mockResolvedValueOnce(broken(0, 200001, head))
+      .mockResolvedValueOnce(new Response(bytes.slice(200001), { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 200001-499999/500000', ETag: '"a"' } }));
+    vi.stubGlobal('fetch', fetched);
+    request.mockResolvedValue({ session: 'test', ready: true });
+    await assist(item, 'movie', page);
+    await vi.waitFor(() => expect(request.mock.calls.at(-1)?.[0].action).toBe('finish'), 3000);
+    expect(fetched.mock.calls[1]?.[1].headers).toEqual({ Range: 'bytes=200001-' });
+    const all = received();
+    expect(all.length).toBe(bytes.length);
+    expect(bytes.every((v, i) => all.charCodeAt(i) === v)).toBe(true);
+    expect(request.mock.calls.at(-1)?.[0]).toMatchObject({ action: 'finish', offset: 500000 });
+  });
+
+  it('never joins a different file, and aborts instead', async () => {
+    vi.useFakeTimers();
+    const other = () => new Response(bytes.slice(200001), { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 200001-499999/500000', ETag: '"b"' } });
+    vi.stubGlobal('fetch', vi.fn(async () => other()).mockResolvedValueOnce(broken(0, 200001, head)));
+    request.mockResolvedValue({ session: 'test', ready: true });
+    await assist(item, 'movie', page);
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect(received().length).toBe(200001);
+    expect(request.mock.calls.at(-1)?.[0].action).toBe('abort');
+  });
 });

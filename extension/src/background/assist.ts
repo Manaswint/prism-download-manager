@@ -18,8 +18,46 @@ function encode(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const READ_TIMEOUT_MS = 60000;
+/** Waits before asking again for the rest of a file; the count starts over once bytes arrive. */
+const RETRY_DELAYS_MS = [500, 2000, 5000, 10000];
+
+const mimeOf = (r: Response) => r.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+const challenged = (r: Response) => r.headers.has('cdn-challenge') || r.headers.has('cf-mitigated');
+
+/** The file as the first response described it; the rest of it must still be the same one. */
+interface Source {
+  url: string;
+  mime: string;
+  size?: number;
+  etag?: string;
+}
+
+type Reader = ReadableStreamDefaultReader<Uint8Array>;
+
+/** The bytes from `offset` on, if the site has exactly those of this file. */
+async function continueAt(src: Source, offset: number): Promise<Reader | undefined> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 15000);
+  try {
+    const r = await fetch(src.url, { credentials: 'include', redirect: 'error', headers: { Range: `bytes=${offset}-` }, signal: abort.signal });
+    const same = r.status === 206 && r.body && !challenged(r) && mimeOf(r) === src.mime && !r.headers.has('content-encoding') &&
+      r.headers.get('content-range') === `bytes ${offset}-${src.size! - 1}/${src.size}` && r.headers.get('etag') === (src.etag ?? null);
+    if (same) return r.body!.getReader();
+    abort.abort();
+    return undefined;
+  } finally { clearTimeout(timer); }
+}
+
+async function read(reader: Reader) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Browser read timed out')), READ_TIMEOUT_MS); });
+  try { return await Promise.race([reader.read(), late]); } finally { clearTimeout(timer); }
+}
+
 // One acknowledged block at a time bounds memory even when the disk is slow.
-async function transfer(reader: ReadableStreamDefaultReader<Uint8Array>, session: string, size?: number): Promise<void> {
+async function transfer(first: Reader, session: string, src: Source): Promise<void> {
+  let reader: Reader | undefined = first;
   const request = (action: 'ready' | 'finish' | 'data' | 'abort', offset?: number, data?: string) =>
     native.request({ type: 'browserMedia', action, session, offset, data }, { timeoutMs: 18000, noLaunch: true });
   try {
@@ -29,29 +67,41 @@ async function transfer(reader: ReadableStreamDefaultReader<Uint8Array>, session
       await new Promise(resolve => setTimeout(resolve, 500));
     }
     let offset = 0;
-    for (;;) {
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        void reader.cancel().catch(() => {});
-      }, 60000);
-      let result;
-      try { result = await reader.read(); } finally { clearTimeout(timer); }
-      if (timedOut) throw new Error('Browser read timed out');
-      if (result.done) break;
-      const bytes = result.value;
+    let failures = 0;
+    while (src.size === undefined || offset < src.size) {
+      let bytes: Uint8Array;
+      try {
+        reader ??= await continueAt(src, offset);
+        if (!reader) throw new Error('The site cannot continue this file');
+        const result = await read(reader);
+        if (result.done) {
+          if (src.size === undefined) break;
+          throw new Error('The connection ended early');
+        }
+        bytes = result.value;
+      } catch (e) {
+        void reader?.cancel().catch(() => {});
+        reader = undefined;
+        // Without a known size nothing proves that the rest belongs to the same file.
+        if (src.size === undefined || failures >= RETRY_DELAYS_MS.length) throw e;
+        const delay = RETRY_DELAYS_MS[failures++]!;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        continue;
+      }
+      failures = 0;
+      if (src.size !== undefined && offset + bytes.length > src.size) throw new Error('More data than announced');
       for (let i = 0; i < bytes.length; i += 196608) {
         const part = bytes.subarray(i, i + 196608);
         await request('data', offset, encode(part));
         offset += part.length;
       }
     }
-    if (!offset || (size !== undefined && offset !== size)) throw new Error('Incomplete file');
+    if (!offset) throw new Error('Incomplete file');
     await request('finish', offset);
   } catch {
     await request('abort').catch(() => {});
   } finally {
-    await reader.cancel().catch(() => {});
+    await reader?.cancel().catch(() => {});
   }
 }
 
@@ -63,9 +113,9 @@ export async function assist(m: MediaItem, title: string, pageUrl: string): Prom
   try {
     const response = await fetch(m.url, { credentials: 'include', redirect: 'error', signal: abort.signal });
     clearTimeout(timer);
-    const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    const mime = mimeOf(response);
     if (response.status !== 200 || !response.body || !mime || !allowed.has(mime) || mime !== m.mime?.toLowerCase() ||
-      response.headers.has('content-range') || response.headers.has('cdn-challenge') || response.headers.has('cf-mitigated')) {
+      response.headers.has('content-range') || challenged(response)) {
       throw new Error('Browser did not receive a complete media response (HTTP ' + response.status + ')');
     }
     const length = Number(response.headers.get('content-length'));
@@ -73,7 +123,8 @@ export async function assist(m: MediaItem, title: string, pageUrl: string): Prom
     if (size && m.size && size !== m.size) throw new Error('Media changed. Reload the player.');
     const reply = await native.request({ type: 'browserMedia', action: 'begin', title, pageUrl: new URL(pageUrl).origin, mime, size }, { timeoutMs: 15000 });
     if (!reply.session) throw new Error('Install Prism with Browser assist');
-    void transfer(response.body.getReader(), reply.session, size);
+    const etag = response.headers.get('etag');
+    void transfer(response.body.getReader(), reply.session, { url: m.url, mime, ...(size ? { size } : {}), ...(etag ? { etag } : {}) });
   } catch (e) {
     abort.abort();
     throw e;
