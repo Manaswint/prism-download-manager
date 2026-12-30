@@ -359,7 +359,9 @@ impl Core {
         let save_dir = n
             .save_dir
             .clone()
+            .or_else(|| super::extras::ruled_dir(settings, &n, &file_name))
             .unwrap_or_else(|| self.resolve_save_dir(settings, &category));
+        let tags = super::extras::ruled_tags(settings, &n, &file_name);
         // A video saved again: keep both files, as downloads do, unless asked to replace it
         // (#108: the earlier one was overwritten without a word).
         let overwrite = n.conflict.map_or(
@@ -383,6 +385,7 @@ impl Core {
             Some(req)
         });
         super::extract::set_open_choice(&mut request, n.open_when_finished);
+        self.mark_better_copy(&n, &mut request);
         // A torrent link added without its torrent (a batch, quiet copied links): the torrent
         // engine reads it from the link itself (#20).
         if kind == ItemKind::Torrent
@@ -426,6 +429,7 @@ impl Core {
             resume: None,
             media: n.media.clone(),
             pinned: false,
+            tags,
         }
     }
 
@@ -547,7 +551,8 @@ impl Core {
             let st = self.0.state.lock();
             categories::classify(&st.categories, &file_name)
         };
-        let save_dir = self.resolve_save_dir(&settings, &category);
+        let save_dir = super::extras::ruled_dir(&settings, &n, &file_name)
+            .unwrap_or_else(|| self.resolve_save_dir(&settings, &category));
         let info = CaptureInfo {
             id: new_id(),
             source,
@@ -685,6 +690,11 @@ impl Core {
                                 &settings.downloads.default_dir,
                                 settings.downloads.use_category_folders,
                             );
+                        }
+                        if let Some(dir) =
+                            super::extras::ruled_dir(settings, &p.item, &p.info.file_name)
+                        {
+                            p.info.save_dir = dir;
                         }
                     }
                     p.info.size = probe.size.or(p.info.size);
@@ -1888,6 +1898,13 @@ impl Core {
                             file_name: Some(name.clone()),
                             kind: Some(ItemKind::Http),
                             size,
+                            referer: Some(page.clone()),
+                            media: Some(MediaInfo {
+                                title: s("title"),
+                                page_url: Some(page),
+                                quality: s("quality"),
+                                ..Default::default()
+                            }),
                             description:
                                 "Browser assist · Keep the browser open while it downloads.".into(),
                             open_when_finished: Some(false),
@@ -1997,6 +2014,19 @@ impl Core {
                         serde_json::json!({"ok": true})
                     }
                     None => fail("bad_request", "missing url".into()),
+                }
+            }
+            "buffering" => {
+                serde_json::json!({"ok": true, "eased": self.ease_off()})
+            }
+            "have" => serde_json::json!({"ok": true, "have": self.have_pages(&msg)}),
+            "freeSpace" => serde_json::json!({"ok": true, "free": self.free_for_videos()}),
+            "outcomes" => self.outcomes_since(msg.get("since").and_then(|v| v.as_u64())),
+            "retry" => {
+                let id = s("downloadId").unwrap_or_default();
+                match self.retry_item(&id) {
+                    Ok(()) => serde_json::json!({"ok": true}),
+                    Err(e) => fail("app_error", e.to_string()),
                 }
             }
             "hello" => {

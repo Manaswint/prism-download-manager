@@ -170,6 +170,9 @@ pub struct DownloadItem {
     /// Kept in the list: "Remove completed" leaves it (#217).
     #[serde(default)]
     pub pinned: bool,
+    /// The user's labels, to find it by.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl DownloadItem {

@@ -4835,10 +4835,12 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
+ "plist",
  "prism-engine",
  "prism-testserver",
  "prism-torrent",
  "prism-video",
+ "qrcode",
  "regex",
  "reqwest",
  "rusqlite",
@@ -4860,6 +4862,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winreg 0.56.0",
+ "xattr",
  "zip 9.7.3",
 ]
 
@@ -5099,6 +5102,12 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quanta"
@@ -8816,11 +8825,11 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix 0.30.1",
+ "nix 0.31.3",
  "pbkdf2",
  "sha1",
  "typed-path",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
 ]

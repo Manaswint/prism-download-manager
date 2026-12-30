@@ -120,6 +120,14 @@ impl Db {
                 "ALTER TABLE downloads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
+        let has_tags = conn
+            .prepare("SELECT 1 FROM pragma_table_info('downloads') WHERE name = 'tags'")?
+            .exists([])?;
+        if !has_tags {
+            conn.execute_batch(
+                "ALTER TABLE downloads ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';",
+            )?;
+        }
         // 3: download statistics, totals per day, site and category (Settings › Statistics).
         let has_stats = conn
             .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stats'")?
@@ -441,14 +449,14 @@ impl Db {
 
 const DOWNLOAD_COLUMNS: &str = "id, kind, url, final_url, file_name, save_dir, size, downloaded, status, error,
     category, queue_id, description, referer, added_at, last_try_at, finished_at, resumable, connections,
-    speed_limit, checksum, trashed, position, mirrors, grabber_project, request, resume, media, pinned";
+    speed_limit, checksum, trashed, position, mirrors, grabber_project, request, resume, media, pinned, tags";
 
 fn upsert_download_on(conn: &Connection, d: &DownloadItem) -> DbResult<()> {
     conn.execute(
         "INSERT INTO downloads(id, kind, url, final_url, file_name, save_dir, size, downloaded, status, error,
             category, queue_id, description, referer, added_at, last_try_at, finished_at, resumable, connections,
-            speed_limit, checksum, trashed, position, mirrors, grabber_project, request, resume, media, pinned)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)
+            speed_limit, checksum, trashed, position, mirrors, grabber_project, request, resume, media, pinned, tags)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)
          ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, url=excluded.url, final_url=excluded.final_url,
             file_name=excluded.file_name, save_dir=excluded.save_dir, size=excluded.size,
             downloaded=excluded.downloaded, status=excluded.status, error=excluded.error,
@@ -457,7 +465,7 @@ fn upsert_download_on(conn: &Connection, d: &DownloadItem) -> DbResult<()> {
             resumable=excluded.resumable, connections=excluded.connections, speed_limit=excluded.speed_limit,
             checksum=excluded.checksum, trashed=excluded.trashed, position=excluded.position,
             mirrors=excluded.mirrors, grabber_project=excluded.grabber_project, request=excluded.request,
-            resume=excluded.resume, media=excluded.media, pinned=excluded.pinned",
+            resume=excluded.resume, media=excluded.media, pinned=excluded.pinned, tags=excluded.tags",
         params![
             d.id,
             d.kind.as_str(),
@@ -488,6 +496,7 @@ fn upsert_download_on(conn: &Connection, d: &DownloadItem) -> DbResult<()> {
             d.resume.as_ref().map(|v| v.to_string()),
             d.media.as_ref().map(to_json),
             d.pinned,
+            to_json(&d.tags),
         ],
     )?;
     Ok(())
@@ -524,6 +533,7 @@ fn row_to_item(r: &Row<'_>) -> DbResult<DownloadItem> {
         resume: opt_json_col(r, 26)?,
         media: opt_json_col(r, 27)?,
         pinned: r.get(28)?,
+        tags: json_col(r, 29)?,
     })
 }
 

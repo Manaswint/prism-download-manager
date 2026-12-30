@@ -175,6 +175,8 @@ pub struct RequestContext {
     pub headers: Vec<(String, String)>,
     /// Treat `watch?v=..&list=..` URLs as the playlist instead of the single video.
     pub want_playlist: bool,
+    /// Only this many entries from its start (a channel's newest).
+    pub first_entries: Option<u32>,
 }
 
 // ---------------------------------------------------------------------------

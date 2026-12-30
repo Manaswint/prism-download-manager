@@ -18,7 +18,7 @@ const LIST_MAX: usize = 500;
 /// The most links one `add` takes.
 const ADD_MAX: usize = 200;
 
-type Reply = Result<Value, (&'static str, String)>;
+pub(super) type Reply = Result<Value, (&'static str, String)>;
 
 fn fail(code: &'static str, message: impl Into<String>) -> (&'static str, String) {
     (code, message.into())
@@ -126,6 +126,7 @@ impl Core {
             "category": item.category,
             "queue": queue,
             "error": item.error,
+            "tags": item.tags,
             "addedAt": item.added_at,
             "finishedAt": item.finished_at,
             "inTrash": item.trashed,
@@ -157,7 +158,7 @@ impl Core {
             .cloned()
     }
 
-    async fn control_add(&self, msg: &Value) -> Reply {
+    pub(super) async fn control_add(&self, msg: &Value) -> Reply {
         let mut urls: Vec<String> = match msg.get("urls") {
             Some(Value::Array(a)) => a
                 .iter()
@@ -328,7 +329,7 @@ impl Core {
 
     /// A video page (YouTube, Vimeo, ...): its qualities are read like the Download video window
     /// does, and `quality` picks one: "best", "audio", or the most a height allows ("720").
-    async fn add_video(
+    pub(super) async fn add_video(
         &self,
         url: String,
         quality: &str,
@@ -375,7 +376,7 @@ impl Core {
         .map_err(|e| fail("failed", format!("{e:#}")))
     }
 
-    fn control_list(&self, msg: &Value) -> Reply {
+    pub(super) fn control_list(&self, msg: &Value) -> Reply {
         let status = msg.get("status").and_then(Value::as_str).unwrap_or("all");
         let search = msg
             .get("search")
@@ -436,6 +437,7 @@ impl Core {
             if let Some(q) = &search
                 && !item.file_name.to_lowercase().contains(q)
                 && !item.url.to_lowercase().contains(q)
+                && !item.tags.iter().any(|t| t.to_lowercase().contains(q))
             {
                 continue;
             }
@@ -458,7 +460,7 @@ impl Core {
         Ok(json!({"download": self.summary(&item)}))
     }
 
-    fn control_pause_resume(&self, msg: &Value, resume: bool) -> Reply {
+    pub(super) fn control_pause_resume(&self, msg: &Value, resume: bool) -> Reply {
         let all = msg.get("all").and_then(Value::as_bool).unwrap_or(false);
         if all {
             let before = self.count_where(|s| {
@@ -643,7 +645,7 @@ fn torrent_name(url: &str) -> String {
 /// The video quality `quality` asks for among the Download video window's `choices` (best first):
 /// "best" the first video one, "audio" the first sound-only one, a number the best that's at most
 /// that tall.
-fn pick_choice(choices: &[Value], quality: &str) -> Option<Value> {
+pub(super) fn pick_choice(choices: &[Value], quality: &str) -> Option<Value> {
     let kind = |c: &Value| {
         c.get("kind")
             .and_then(Value::as_str)

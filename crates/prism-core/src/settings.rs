@@ -24,6 +24,7 @@ pub struct Settings {
     /// Extracting finished archives (#339, #345).
     pub archives: ArchiveSettings,
     pub video: Video,
+    pub extras: Extras,
     pub hugging_face: HuggingFace,
     /// AI agents (MCP) and scripts controlling Prism (#232).
     pub automation: Automation,
@@ -38,6 +39,65 @@ pub struct Settings {
     pub onboarding_done: bool,
     /// The app version whose "What's new" the user has seen ("" before 1.1.0).
     pub last_seen_version: String,
+}
+
+/// Settings › Extras.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Extras {
+    /// The first rule that fits a download picks its folder.
+    pub folder_rules: Vec<FolderRule>,
+    /// Most megabytes downloaded in an hour (0 = no limit). The rest waits for the next hour.
+    pub data_allowance_mb: u64,
+    /// A finished video that doesn't play is mended or fetched once more by itself.
+    pub repair_damaged: bool,
+    /// Downloads slow down while a video in the browser waits for its data.
+    pub ease_off: bool,
+    pub phone: Phone,
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            folder_rules: Vec::new(),
+            data_allowance_mb: 0,
+            repair_damaged: true,
+            ease_off: true,
+            phone: Phone::default(),
+        }
+    }
+}
+
+/// Where downloads from a site, or with a certain name, go. An empty field fits everything.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FolderRule {
+    pub site: String,
+    /// Part of the file name, or a pattern with `*`.
+    pub name: String,
+    /// A folder; a plain name is one inside the download folder.
+    pub folder: String,
+    pub tag: String,
+}
+
+/// The page for a phone in the same network.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Phone {
+    pub enabled: bool,
+    pub port: u16,
+    /// Asked of every phone.
+    pub code: String,
+}
+
+impl Default for Phone {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 47990,
+            code: String::new(),
+        }
+    }
 }
 
 /// Announcements from Prism's authors.

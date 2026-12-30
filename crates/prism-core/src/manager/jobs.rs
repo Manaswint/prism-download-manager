@@ -786,7 +786,7 @@ fn limiters_for(core: &Core, item: &DownloadItem) -> Vec<Arc<prism_engine::RateL
         .unwrap_or_default()
 }
 
-fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
+pub(super) fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
     let value = item
         .request
         .clone()
@@ -2218,7 +2218,7 @@ async fn probe_video_cached(
 
 /// Resolve a page with yt-dlp for the quality picker (raw `prism_video::Probe` JSON). The
 /// extension's cookies and User-Agent for the page come along in `ctx`.
-async fn run_probe_video(
+pub(super) async fn run_probe_video(
     core: &Core,
     page_url: &str,
     ctx: RequestContext,

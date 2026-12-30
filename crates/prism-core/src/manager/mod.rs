@@ -10,6 +10,8 @@ mod browser_downloads;
 mod capture;
 mod control;
 mod extract;
+mod extras;
+mod follow;
 mod grab;
 mod jobs;
 mod peek;
@@ -18,7 +20,9 @@ mod queues;
 mod received;
 mod remux;
 mod subtitles;
+mod upgrade;
 mod watch;
+mod web;
 
 pub(crate) use capture::wildcard;
 pub use capture::{
@@ -29,9 +33,12 @@ pub use extract::{
     ArchiveNote, ArchiveState, ExtractOutcome, archive_note, is_extractable, open_choice,
     opens_when_finished,
 };
+pub use follow::Follow;
 pub use jobs::ItemDetails;
 pub(crate) use jobs::{engine_config, http_preference, proxy_for};
 pub use peek::{PeekProblem, ZipFile};
+pub use upgrade::BetterCopy;
+pub use web::PhoneInfo;
 
 use crate::categories;
 use crate::db::Db;
@@ -167,6 +174,8 @@ pub(crate) struct Inner {
     pub media: crate::media::MediaJobs,
     /// Subtitles the browser found for downloads that aren't finished yet.
     pub subtitles: Mutex<Vec<subtitles::Waiting>>,
+    pub extras: extras::Extras,
+    pub web: web::Web,
 }
 
 /// Cheap, cloneable handle to the application core.
@@ -302,9 +311,13 @@ impl Core {
             ext_install_type: Mutex::new(ext_install_type),
             media: Default::default(),
             subtitles: Default::default(),
+            extras: Default::default(),
+            web: Default::default(),
         }));
         core.apply_runtime_settings();
+        core.load_allowance();
         core.spawn_background(outcome_rx);
+        core.spawn_follow_checks();
 
         if opts.ipc {
             let handler: Arc<dyn crate::ipc::IpcHandler> = Arc::new(core.clone());
@@ -485,12 +498,9 @@ impl Core {
     /// Push settings that affect running components (limiters, engine, clipboard, video).
     fn apply_runtime_settings(&self) {
         let s = self.settings();
-        let global = if s.downloads.speed_limiter_enabled {
-            s.downloads.speed_limit
-        } else {
-            0
-        };
+        let global = self.global_rate(&s);
         self.0.engine.global_limiter().set_rate(global);
+        self.apply_phone_settings();
         self.apply_engine_config();
         self.0.video.set_options(jobs::video_options(&s));
         if let Some(t) = self.0.torrent.get() {
@@ -731,6 +741,9 @@ impl Core {
     }
 
     pub(crate) fn start_item(&self, id: &str) -> Result<()> {
+        if self.waits_for_allowance(id) {
+            return Ok(());
+        }
         if self.waits_for_browser(id) {
             return Ok(());
         }
@@ -788,6 +801,7 @@ impl Core {
             {
                 prism_engine::browser_media::unwant(sid);
             }
+            self.no_longer_held(id);
             if !job_exists {
                 // Queued/idle items simply leave the queue's waiting list.
                 self.with_item(id, |i| {
@@ -1294,6 +1308,7 @@ impl Core {
                 tick.tick().await;
                 core.queue_tick();
                 core.pause_silent_browser_downloads();
+                core.extras_tick();
             }
         });
     }
@@ -1339,9 +1354,10 @@ impl Core {
             out
         };
         if !progress.is_empty() {
-            self.emit(CoreEvent::Progress(progress));
+            self.emit(CoreEvent::Progress(progress.clone()));
         }
         drop(st);
+        self.count_data(&progress);
     }
 
     /// Persist resume state of running jobs. Each job's checkpoint flushes and fsyncs its
@@ -1438,7 +1454,7 @@ impl Core {
                     }
                     _ => None,
                 };
-                let converted = if matches!(
+                let mut converted = if matches!(
                     scan,
                     crate::antivirus::ScanResult::Clean | crate::antivirus::ScanResult::Skipped
                 ) {
@@ -1446,11 +1462,24 @@ impl Core {
                 } else {
                     None
                 };
-                let path = converted.as_ref().map_or(path, |r| r.path.clone());
                 // The conversion has checked every packet already.
                 if error.is_none() && converted.is_none() {
                     error = self.check_playback(&id, &path).await;
+                    if error.is_some() {
+                        match self.mend(&id, &path).await {
+                            extras::Mended::Fixed(size) => {
+                                error = None;
+                                converted = self.remux_download(&id, &path, size).await;
+                            }
+                            extras::Mended::FetchedAgain => {
+                                self.note_ended(false);
+                                return;
+                            }
+                            extras::Mended::No => {}
+                        }
+                    }
                 }
+                let path = converted.as_ref().map_or(path, |r| r.path.clone());
                 if self.started_again(&id, outcome.serial) {
                     return;
                 }
@@ -1502,7 +1531,10 @@ impl Core {
                         if let Some(result) = &converted {
                             self.cleanup_remux(&id, result);
                         }
+                        let item = self.finish_better_copy(item).await;
                         self.save_subtitles(&item);
+                        self.tag_file(&item, &[]);
+                        self.note_outcome(&item);
                         // Settings › Statistics.
                         if let Err(e) = self.0.db.add_stats(&[crate::stats::StatEntry::of(&item)]) {
                             tracing::warn!("statistics: {e}");
@@ -1516,6 +1548,7 @@ impl Core {
                         // Extract it, open it (Settings › Downloads, #339, #391).
                         self.after_completion(&item);
                     } else {
+                        self.note_outcome(&item);
                         self.emit(CoreEvent::Failed(item));
                     }
                 }
@@ -1523,7 +1556,12 @@ impl Core {
             }
             jobs::JobResult::Paused { .. } => {
                 self.note_ended(false);
-                self.with_item(&id, |_| ());
+                let held = self.is_held(&id);
+                self.with_item(&id, |i| {
+                    if held {
+                        i.status = Status::Queued;
+                    }
+                });
             }
             jobs::JobResult::Cancelled => self.note_ended(false),
             jobs::JobResult::Failed { .. } => {
@@ -1535,6 +1573,7 @@ impl Core {
                             kind: "failed".into(),
                         });
                     }
+                    self.note_outcome(&item);
                     self.emit(CoreEvent::Failed(item));
                 }
                 self.note_ended(true);
@@ -1571,11 +1610,7 @@ impl Core {
             })
             .await?;
         let s = self.settings();
-        let global = if s.downloads.speed_limiter_enabled {
-            s.downloads.speed_limit
-        } else {
-            0
-        };
+        let global = self.global_rate(&s);
         engine.set_limits(global, global);
         engine.set_extra_trackers(s.connection.extra_trackers());
         Ok(engine)

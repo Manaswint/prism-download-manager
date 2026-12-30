@@ -122,7 +122,7 @@ pub fn extractor_url(url: &str) -> String {
 
 /// Probe-specific arguments (`-J`, flat playlists).
 pub fn probe_args(url: &str, ctx: &RequestContext) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-J".into(),
         "--no-warnings".into(),
         "--flat-playlist".into(),
@@ -131,9 +131,12 @@ pub fn probe_args(url: &str, ctx: &RequestContext) -> Vec<String> {
         } else {
             "--no-playlist".into()
         },
-        "--".into(),
-        url.into(),
-    ]
+    ];
+    if let Some(n) = ctx.first_entries {
+        args.extend(["--playlist-items".into(), format!("1:{n}")]);
+    }
+    args.extend(["--".into(), url.into()]);
+    args
 }
 
 /// Build a Netscape cookies.txt for the page's site from a `Cookie` header value.
