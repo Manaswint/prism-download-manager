@@ -62,6 +62,22 @@ export interface PlayingInfo {
   /** Videos on the page that count: subtitles found nearby belong to it only when there is one. */
   videos: number;
   tracks: Array<{ url: string; lang: string }>;
+  /** Every address the player lists, with its quality where it says one. */
+  sources?: ElementSource[];
+}
+
+/** A picture of a video on the page, for the popup's list. */
+export interface PreviewInfo {
+  src: string;
+  picture: string;
+}
+
+/** Whether the picked videos fit on the disk. */
+export interface SpaceCheck {
+  /** About so many bytes; from the videos whose size could be read. */
+  need: number;
+  free: number;
+  read: number;
 }
 
 export interface VideoOptionsResult {
@@ -84,7 +100,12 @@ export type InternalMessage =
   | { kind: 'assistCancel'; id: string }
   | { kind: 'assistRetry'; id: string }
   | { kind: 'assistPause'; id: string }
-  | { kind: 'queuePages'; pages: PickedPage[] }
+  /** `anyway`: also if they don't fit on the disk. */
+  | { kind: 'queuePages'; pages: PickedPage[]; anyway?: boolean }
+  /** Which of these pages' videos are here already. */
+  | { kind: 'ownedPages'; urls: string[] }
+  /** A video the user watches ran out of data. */
+  | { kind: 'buffering' }
   | { kind: 'pickVideos'; tabId: number }
   | { kind: 'forgetMemory' }
   | { kind: 'popupState'; tabId: number }
@@ -100,6 +121,8 @@ export type InternalMessage =
 
 export interface PopupState {
   assistKeys?: string[];
+  /** Pictures by media key. */
+  previews?: Record<string, string>;
   assistJobs?: AssistJob[];
   connection: ConnectionInfo;
   media: MediaItem[];
@@ -114,4 +137,6 @@ export interface ActionResult {
   count?: number;
   /** Waits for the browser-assisted downloads before it. */
   queued?: boolean;
+  /** Not started: this is what it would take. */
+  space?: SpaceCheck;
 }

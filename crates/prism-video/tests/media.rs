@@ -181,7 +181,13 @@ async fn converts_video_audio_and_pictures() {
     assert!(info.has_audio);
     assert_eq!(
         info.targets,
-        vec![Target::Mp4, Target::Webm, Target::Gif, Target::Mp3]
+        vec![
+            Target::Mp4,
+            Target::Apple,
+            Target::Webm,
+            Target::Gif,
+            Target::Mp3
+        ]
     );
 
     let cancel = CancellationToken::new();

@@ -1,6 +1,7 @@
 /** Tick several videos on a list page; their pages join the browser downloads. */
 import { sendInternal } from '../shared/api';
 import { t } from '../shared/i18n';
+import { humanSize } from '../shared/media';
 import type { ActionResult, PickedPage } from '../shared/messages';
 import { videoTitle } from '../shared/titles';
 
@@ -11,6 +12,7 @@ const CSS = `
   .mark i { position: absolute; top: 6px; left: 6px; width: 24px; height: 24px; border-radius: 50%; background: #5b6cff; color: #fff; font: 700 15px/24px system-ui; text-align: center; }
   .mark.off { border: 1px dashed #5b6cffaa; background: none; }
   .mark.off i { background: #0008; }
+  .mark.owned i { width: auto; padding: 0 9px; border-radius: 12px; font-size: 12px; background: #1f8a4c; }
   .bar { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 10px 12px;
     border-radius: 14px; background: #1d1f2b; color: #fff; font: 14px system-ui; box-shadow: 0 8px 30px #0006; }
   .bar span { padding: 0 6px; }
@@ -58,6 +60,12 @@ export function startPicking(): number {
   let list = tiles();
   if (!list.length) return 0;
   const picked = new Map<string, PickedPage>();
+  /** Pages whose video is here already. */
+  const owned = new Map<string, boolean>();
+  let asking = false;
+  /** Already told that they won't fit. */
+  let anyway = false;
+  let busy = false;
   const host = document.createElement('div');
   host.setAttribute('data-prism-picker', '');
   host.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;';
@@ -71,23 +79,36 @@ export function startPicking(): number {
   add.textContent = t('download');
   close.textContent = t('cancel');
 
+  /** Pages that came into view since: whether their videos are here already. */
+  const lookUp = async () => {
+    const urls = list.map((x) => x.url).filter((u) => !owned.has(u)).slice(0, 300);
+    if (asking || !urls.length) return;
+    asking = true;
+    const r = await sendInternal<boolean[]>({ kind: 'ownedPages', urls });
+    asking = false;
+    urls.forEach((u, i) => owned.set(u, Array.isArray(r) && r[i] === true));
+    if (stop && Array.isArray(r) && r.includes(true)) draw();
+  };
   const draw = () => {
     list = tiles();
+    void lookUp();
     marks.replaceChildren(...list.flatMap(({ a, url }) => {
       const r = boxOf(a);
       if (!r || r.bottom < 0 || r.top > innerHeight) return [];
       const m = document.createElement('div');
-      m.className = picked.has(url) ? 'mark' : 'mark off';
+      m.className = picked.has(url) ? 'mark' : owned.get(url) ? 'mark off owned' : 'mark off';
       m.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
       const tick = document.createElement('i');
-      tick.textContent = picked.has(url) ? '✓' : '';
+      tick.textContent = picked.has(url) ? '✓' : owned.get(url) ? t('youHaveIt') : '';
       m.append(tick);
       return [m];
     }));
-    label.textContent = picked.size ? t('videosPicked', String(picked.size)) : t('pickHint');
-    add.disabled = !picked.size;
+    if (!anyway && !busy) label.textContent = picked.size ? t('videosPicked', String(picked.size)) : t('pickHint');
+    add.disabled = busy || !picked.size;
   };
   const toggle = ({ a, url }: Tile, on = !picked.has(url)) => {
+    anyway = false;
+    add.textContent = t('download');
     if (on && picked.size < MAX) picked.set(url, { url, title: titleOf(a) });
     else if (!on) picked.delete(url);
   };
@@ -120,16 +141,26 @@ export function startPicking(): number {
   addEventListener('resize', draw);
   all.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
-    const on = list.some((x) => !picked.has(x.url));
-    for (const x of list) toggle(x, on);
+    // Those that are here already are left out; a click on one still picks it.
+    const wanted = list.filter((x) => !owned.get(x.url));
+    const on = wanted.some((x) => !picked.has(x.url));
+    for (const x of on ? wanted : list) toggle(x, on);
     draw();
   });
   close.addEventListener('click', () => stop?.());
   add.addEventListener('click', async (e) => {
     if (!e.isTrusted) return;
     add.disabled = true;
-    const r = await sendInternal<ActionResult>({ kind: 'queuePages', pages: [...picked.values()] });
-    if (r?.ok) {
+    busy = true;
+    if (picked.size > 1 && !anyway) label.textContent = t('checkingSpace');
+    const r = await sendInternal<ActionResult>({ kind: 'queuePages', pages: [...picked.values()], ...(anyway ? { anyway } : {}) });
+    busy = false;
+    if (r?.space) {
+      anyway = true;
+      label.textContent = t('wontFit', [humanSize(r.space.need), humanSize(Math.max(1, r.space.free))]);
+      add.textContent = t('downloadAnyway');
+      add.disabled = false;
+    } else if (r?.ok) {
       label.textContent = t('queued');
       setTimeout(() => stop?.(), 900);
     } else {

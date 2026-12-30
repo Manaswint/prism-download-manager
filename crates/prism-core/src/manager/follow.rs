@@ -82,10 +82,11 @@ fn videos_page(url: &str) -> Result<(String, bool)> {
         Some("channel" | "c" | "user") if parts.len() > 1 => 2,
         _ => return Ok((u.into(), false)),
     };
-    let tab = match parts.get(base).map(String::as_str) {
-        Some(t @ ("shorts" | "streams" | "videos")) => t,
-        _ => "videos",
-    };
+    let tab = parts
+        .get(base)
+        .map(String::as_str)
+        .filter(|t| ["shorts", "streams"].contains(t))
+        .unwrap_or("videos");
     u.set_path(&format!("{}/{tab}", parts[..base].join("/")));
     u.set_query(None);
     Ok((u.into(), true))
@@ -161,7 +162,6 @@ impl Core {
         quality: &str,
         folder: Option<PathBuf>,
     ) -> Result<Follow> {
-        let _rt = crate::rt::enter();
         let (url, newest_first) = videos_page(url)?;
         ensure!(
             !self.with_follows(|l| l.iter().any(|f| f.url == url)),

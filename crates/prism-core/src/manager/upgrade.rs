@@ -31,7 +31,6 @@ pub enum BetterCopy {
 
 impl Core {
     pub async fn better_copy(&self, id: &str) -> Result<BetterCopy> {
-        let _rt = crate::rt::enter();
         let item = self.item(id).ok_or_else(|| anyhow!("unknown item"))?;
         ensure!(
             item.status == Status::Completed && item.path().is_file(),

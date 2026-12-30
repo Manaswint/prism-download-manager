@@ -36,7 +36,7 @@ const common = {
   commands: { 'download-video': { suggested_key: { default: 'Alt+Shift+D' }, description: '__MSG_commandDownloadVideo__' } },
   content_scripts: [{ matches: ['<all_urls>'], js: ['content.js'], run_at: 'document_start', all_frames: true }],
 };
-const basePermissions = ['downloads', 'nativeMessaging', 'cookies', 'storage', 'contextMenus', 'scripting', 'webRequest', 'webNavigation', 'alarms'];
+const basePermissions = ['downloads', 'notifications', 'nativeMessaging', 'cookies', 'storage', 'contextMenus', 'scripting', 'webRequest', 'webNavigation', 'alarms'];
 
 const manifests = {
   chromium: {
@@ -44,7 +44,7 @@ const manifests = {
     key: PUBLIC_KEY,
     minimum_chrome_version: '116',
     background: { service_worker: 'background.js' },
-    permissions: basePermissions,
+    permissions: [...basePermissions, 'declarativeNetRequestWithHostAccess'],
   },
   firefox: {
     ...common,

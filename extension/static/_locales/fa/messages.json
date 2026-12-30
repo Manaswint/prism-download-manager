@@ -514,5 +514,54 @@
   },
   "saveSubtitlesHint": {
     "message": "وقتی پخش‌کنندهٔ صفحه آن‌ها را به‌صورت فایل ارائه کند."
+  },
+  "alertDone": {
+    "message": "دانلود تمام شد"
+  },
+  "alertFailed": {
+    "message": "دانلود ناموفق بود"
+  },
+  "alertManyDone": {
+    "message": "$value1$ دانلود تمام شد",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "alerts": {
+    "message": "اعلان‌ها در مرورگر"
+  },
+  "alertsHint": {
+    "message": "وقتی دانلودی تمام می‌شود یا ناموفق است. دانلود ناموفق را می‌توان از همان اعلان دوباره امتحان کرد."
+  },
+  "alertsAll": {
+    "message": "تمام‌شده و ناموفق"
+  },
+  "alertsFailed": {
+    "message": "فقط ناموفق"
+  },
+  "alertsOff": {
+    "message": "هیچ‌کدام"
+  },
+  "youHaveIt": {
+    "message": "دارید"
+  },
+  "checkingSpace": {
+    "message": "در حال بررسی فضای خالی…"
+  },
+  "wontFit": {
+    "message": "این‌ها حدود $value1$ لازم دارند، اما فقط $value2$ خالی است.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      },
+      "value2": {
+        "content": "$2"
+      }
+    }
+  },
+  "downloadAnyway": {
+    "message": "به هر حال دانلود کن"
   }
 }

@@ -7,6 +7,10 @@ const app = vi.hoisted(() => ({
   begun: [] as Array<Record<string, unknown>>,
   sent: [] as Array<Record<string, unknown>>,
   damaged: false,
+  repair: false,
+  /** What a stream still needs, in Prism's order. */
+  work: [] as Array<{ n: number; url: string; range?: [number, number]; cookies: boolean }>,
+  answers: [] as Array<Record<string, any>>,
   closed: false,
   wanted: [] as string[],
   onResult: (_ok: boolean) => {},
@@ -14,19 +18,27 @@ const app = vi.hoisted(() => ({
     if (app.closed) throw new Error('Prism is not running');
     app.sent.push(m);
     if (m.type !== 'browserMedia') return { ok: true };
-    if (m.action === 'begin') {
+    if (m.action === 'begin' || m.action === 'stream') {
       app.begun.push(m);
       const session = `s${app.begun.length}`;
-      app.sessions.set(session, { bytes: [], size: m.size });
+      app.sessions.set(session, { bytes: [], size: m.size ?? 0 });
+      if (m.action === 'stream') return { ok: true, session };
       return { ok: true, session, resumable: m.resumable };
     }
     const s = app.sessions.get(m.session);
     if (m.action === 'sync') return { ok: true, wanted: app.wanted.splice(0) };
-    if (m.action === 'result') return { ok: true, state: !s ? 'gone' : s.paused ? 'paused' : !s.done ? 'working' : app.damaged ? 'failed' : 'saved', error: app.damaged ? 'The video is damaged' : undefined };
+    if (m.action === 'result') return { ok: true, state: !s ? 'gone' : s.paused ? 'paused' : !s.done ? 'working' : app.damaged ? 'failed' : 'saved', error: app.damaged ? 'The video is damaged' : undefined, ...(app.damaged ? { damaged: true, repair: app.repair } : {}) };
     if (!s) throw new Error('expired');
     if (m.action === 'pause') s.paused = true;
     if (m.action === 'resume') s.paused = false;
     if (m.action === 'data' && s.paused) throw new Error('expired');
+    if (m.action === 'work') return { ok: true, work: app.work.splice(0), downloaded: s.bytes.length, state: s.paused ? 'paused' : s.done ? 'saved' : 'working' };
+    if (m.action === 'answer') {
+      app.answers.push(m);
+      if (m.data) for (const c of atob(m.data)) s.bytes.push(c.charCodeAt(0));
+      if (m.end && m.n === 2) s.done = true;
+      return { ok: true, wanted: true };
+    }
     if (m.action === 'ready') return { ok: true, ready: true, offset: s.bytes.length };
     if (m.action === 'abort') app.sessions.delete(m.session);
     if (m.action === 'finish') s.done = true;
@@ -52,8 +64,10 @@ const local = {
   },
   remove: async (k: string | string[]) => { for (const x of [k].flat()) delete stored[x]; },
 };
+const alerts: Array<{ id: string; title: string; message: string }> = [];
 vi.stubGlobal('chrome', {
-  runtime: { getURL: (s: string) => s, onMessage: event },
+  notifications: { create: async (id: string, o: { title: string; message: string }) => void alerts.push({ id, title: o.title, message: o.message }) },
+  runtime: { id: 'prism', getURL: (s: string) => s, onMessage: event },
   i18n: { getMessage: (k: string) => k, getUILanguage: () => 'en' },
   storage: { local, onChanged: { addListener: (cb: never) => change.push(cb) } },
   tabs: { query: async () => [], sendMessage: async () => undefined, onRemoved: event },
@@ -77,6 +91,11 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   if (url === PLAYER) {
     url = sign();
     redirected = true;
+  }
+  if (url.startsWith('https://stream.test/')) {
+    const r = new Response(file.slice(0, 300_000), { status: url.includes('refused') ? 403 : 200 });
+    Object.defineProperty(r, 'url', { value: url });
+    return r;
   }
   if (url !== valid) return new Response('', { status: 403 });
   const m = /bytes=(\d+)-(\d*)/.exec((init.headers as Record<string, string>).Range ?? '');
@@ -119,7 +138,10 @@ beforeEach(() => {
   app.sessions.clear();
   app.begun.length = 0;
   app.sent.length = 0;
-  app.damaged = app.closed = false;
+  app.damaged = app.repair = app.closed = false;
+  app.work = [];
+  app.answers = [];
+  alerts.length = 0;
   app.wanted = [];
   file = film(7);
   gate = async () => {};
@@ -239,6 +261,66 @@ describe('browser downloads', () => {
     await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 3000);
     expect(app.begun.length).toBe(2);
     expect(whole('s2')).toBe(true);
+  });
+
+  it('fetches a damaged file once more by itself, in place of the first', async () => {
+    const q = await browser();
+    app.damaged = app.repair = true;
+    await q.enqueueAssist(media(), 'Film', PAGE);
+    await vi.waitFor(() => expect(q.assistJobs()[0]).toMatchObject({ state: 'failed' }), 5000);
+    expect(app.begun.map((b) => b.replaces)).toEqual([undefined, 's1']);
+    expect(alerts.map((a) => a.title)).toEqual(['Download failed']);
+    app.damaged = false;
+    await q.retryAssist(q.assistJobs()[0]!.id);
+    await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 3000);
+    expect(app.begun[2]!.replaces).toBe('s2');
+    expect(whole('s3')).toBe(true);
+  });
+
+  it('tells when a download is through, unless that is off', async () => {
+    const q = await browser();
+    await q.enqueueAssist(media(), 'Film', PAGE);
+    await vi.waitFor(() => expect(alerts).toMatchObject([{ title: 'Download finished', message: 'Film' }]), 3000);
+    stored['prism.alerts'] = 'off';
+    file = film(13);
+    await q.enqueueAssist(media(), 'Other', 'https://site.test/watch/9');
+    await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 3000);
+    expect(alerts.length).toBe(1);
+  });
+
+  it('knows the pages whose video it saved', async () => {
+    const q = await browser();
+    const { savedPages } = await import('../src/background/memory');
+    await q.enqueueAssist(media(), 'Film', PAGE);
+    await vi.waitFor(async () => expect(await savedPages([PAGE + '#t=3', 'https://site.test/watch/2'])).toEqual([true, false]), 3000);
+    expect(JSON.stringify(stored['prism.pages'])).not.toContain('site.test');
+  });
+
+  const stream = (): MediaItem => ({ key: 'h', name: 'v', kind: 'hls', streamKind: 'hls', url: 'https://stream.test/v.m3u8', ts: 1 });
+
+  it('makes the requests of a stream for Prism', async () => {
+    const q = await browser();
+    app.work = [{ n: 1, url: 'https://stream.test/v.m3u8', cookies: true }, { n: 3, url: 'https://192.168.1.1/admin', cookies: true }, { n: 2, url: 'https://stream.test/1.ts', cookies: false }];
+    await q.enqueueAssist(stream(), 'Show', PAGE, { choice: { maxHeight: 720 } });
+    await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 5000);
+    expect(app.begun[0]).toMatchObject({ action: 'stream', url: 'https://stream.test/v.m3u8', kind: 'hls', maxHeight: 720, title: 'Show' });
+    const of = (n: number) => app.answers.filter((a) => a.n === n);
+    expect(of(1)[0]).toMatchObject({ status: 200, url: 'https://stream.test/v.m3u8' });
+    expect(same(Array.from(of(2).map((a) => atob(a.data ?? '')).join(''), (c) => c.charCodeAt(0)), file.subarray(0, 300_000))).toBe(true);
+    expect(of(3)).toMatchObject([{ error: 'This address is not allowed' }]);
+  });
+
+  it('pauses a stream and goes on with it in the same place', async () => {
+    const q = await browser();
+    await q.enqueueAssist(stream(), 'Show', PAGE);
+    const id = q.assistJobs()[0]!.id;
+    await q.pauseAssist(id);
+    await vi.waitFor(() => expect(q.assistJobs()[0]?.state).toBe('paused'), 3000);
+    expect(app.sessions.get('s1')!.paused).toBe(true);
+    app.work = [{ n: 2, url: 'https://stream.test/1.ts', cookies: false }];
+    await q.retryAssist(id);
+    await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 5000);
+    expect(app.begun.length).toBe(1);
   });
 
   it('waits for the set hours unless it is started by hand', async () => {

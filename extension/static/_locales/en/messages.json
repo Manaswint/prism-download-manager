@@ -514,5 +514,54 @@
   },
   "saveSubtitlesHint": {
     "message": "When the page's player offers them as files."
+  },
+  "alertDone": {
+    "message": "Download finished"
+  },
+  "alertFailed": {
+    "message": "Download failed"
+  },
+  "alertManyDone": {
+    "message": "$value1$ downloads finished",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "alerts": {
+    "message": "Alerts in the browser"
+  },
+  "alertsHint": {
+    "message": "When a download finishes or fails. A failed one can be tried again from its alert."
+  },
+  "alertsAll": {
+    "message": "Finished and failed"
+  },
+  "alertsFailed": {
+    "message": "Only failed"
+  },
+  "alertsOff": {
+    "message": "None"
+  },
+  "youHaveIt": {
+    "message": "You have it"
+  },
+  "checkingSpace": {
+    "message": "Checking the free space…"
+  },
+  "wontFit": {
+    "message": "These need about $value1$, but only $value2$ is free.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      },
+      "value2": {
+        "content": "$2"
+      }
+    }
+  },
+  "downloadAnyway": {
+    "message": "Download anyway"
   }
 }

@@ -4,7 +4,7 @@
  * in tabs nobody sees, so a background tab wouldn't do.
  */
 import { api } from '../shared/api';
-import { type MediaItem, groupStreams, visibleMedia } from '../shared/media';
+import { type ElementSource, type MediaItem, groupStreams, visibleMedia } from '../shared/media';
 import type { PlayingInfo } from '../shared/messages';
 import { mainVideo } from './page-player';
 import { playingMedia } from './player';
@@ -21,7 +21,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export interface Visited {
   media: MediaItem;
   tab: chrome.tabs.Tab;
+  /** Every address the player lists for it. */
+  sources: ElementSource[];
 }
+
+/** Tabs opened here: nobody watches them. */
+export const visiting = new Set<number>();
 
 /** What the main video plays, once the browser has received it; streams only if there is just one. */
 export function received(list: MediaItem[], playing: PlayingInfo): MediaItem | undefined {
@@ -36,6 +41,7 @@ export async function visitPage<T>(url: string, signal: AbortSignal, use: (v: Vi
   const win = await api.windows.create({ url, focused: false, type: 'normal', width: 520, height: 420 });
   const tabId = win?.tabs?.[0]?.id;
   try {
+    if (tabId !== undefined) visiting.add(tabId);
     if (tabId === undefined) throw new Error('The browser did not open the page.');
     await api.tabs.update(tabId, { muted: true }).catch(() => {});
     let since = Date.now();
@@ -51,7 +57,7 @@ export async function visitPage<T>(url: string, signal: AbortSignal, use: (v: Vi
         since = Date.now();
       }
       const media = playing && received(visibleMedia(await getTabMedia(tabId)), playing);
-      if (media && (playing.duration >= SHORT_S || Date.now() - since > STAYS_MS)) return await use({ media, tab });
+      if (media && (playing.duration >= SHORT_S || Date.now() - since > STAYS_MS)) return await use({ media, tab, sources: playing.sources ?? [] });
       // Completely covered by other windows, the page counts as hidden and its media waits.
       if (!media && !shown && Date.now() - start > 15_000) {
         shown = true;
@@ -60,6 +66,7 @@ export async function visitPage<T>(url: string, signal: AbortSignal, use: (v: Vi
     }
     throw new Error('No video started on the page. Open it, play the video and download it there.');
   } finally {
+    if (tabId !== undefined) visiting.delete(tabId);
     if (win?.id !== undefined) await api.windows.remove(win.id).catch(() => {});
   }
 }

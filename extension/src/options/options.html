@@ -95,6 +95,15 @@
           </select>
         </section>
         <section class="field">
+          <label for="alerts" data-i18n="alerts">Alerts in the browser</label>
+          <p class="muted small" data-i18n="alertsHint">When a download finishes or fails. A failed one can be tried again from its alert.</p>
+          <select id="alerts">
+            <option value="all" data-i18n="alertsAll">Finished and failed</option>
+            <option value="failed" data-i18n="alertsFailed">Only failed</option>
+            <option value="off" data-i18n="alertsOff">None</option>
+          </select>
+        </section>
+        <section class="field">
           <label data-i18n="remembered">Remembered sites and videos</label>
           <p class="muted small" data-i18n="rememberedHint">Prism remembers which sites need Browser assist and which videos you already sent. The list stays in this browser.</p>
           <div class="row-end"><button class="btn" type="button" id="forget" data-i18n="forget">Forget</button></div>

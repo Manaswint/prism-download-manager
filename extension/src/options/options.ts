@@ -3,6 +3,7 @@ import { api, sendInternal } from '../shared/api';
 import { MOVABLE_KEY, POSITIONS_KEY, type SavedSpots, normalizeSpots, withoutSites } from '../shared/button-position';
 import { prismMark } from '../shared/icons';
 import { ASSIST_KEY, type AssistSettings, clock, minutesOf, normalizeAssist } from '../shared/assist-settings';
+import { ALERTS_KEY, normalizeAlerts } from '../shared/alerts';
 import { QUALITY_KEY, normalizeQuality } from '../shared/quality';
 import type { CaptureSettings } from '../shared/protocol';
 import { DEFAULT_SETTINGS, STATE_KEY, type StoredState, normalizeState } from '../shared/settings';
@@ -166,6 +167,12 @@ void api.storage.local.get(QUALITY_KEY).then((r) => {
   quality.value = String(normalizeQuality(r[QUALITY_KEY]));
 });
 quality.addEventListener('change', () => void api.storage.local.set({ [QUALITY_KEY]: normalizeQuality(quality.value) }));
+
+const alerts = $<HTMLSelectElement>('alerts');
+void api.storage.local.get(ALERTS_KEY).then((r) => {
+  alerts.value = normalizeAlerts(r[ALERTS_KEY]);
+});
+alerts.addEventListener('change', () => void api.storage.local.set({ [ALERTS_KEY]: normalizeAlerts(alerts.value) }));
 
 $('forget').addEventListener('click', async () => {
   const button = $<HTMLButtonElement>('forget');

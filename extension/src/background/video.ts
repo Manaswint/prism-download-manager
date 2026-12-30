@@ -1,6 +1,7 @@
 import { tabVideoTitle } from './page-title';
 import { eligible } from './assist';
 import { enqueueAssist } from './assist-queue';
+import type { StreamChoice } from './assist-stream';
 import { ASSIST_KEY, normalizeAssist } from '../shared/assist-settings';
 import { subtitlesFor } from './page-player';
 import { type SentRef } from '../shared/messages';
@@ -183,12 +184,27 @@ export async function videoOptions(
     (m.kind === 'hls' || m.kind === 'dash') && !locksAccount(m.url, m.frameUrl, msg.pageUrl, tab?.url) && budget-- > 0
       ? expandStream(m, group, msg.pageUrl, incognito) : Promise.resolve([option(m, group, permalinkTitle(tab?.url) || permalinkTitle(msg.pageUrl) || videoTitle(msg.title, tab?.title))]);
   const expanded = await Promise.all([...own.map((m) => entries(m, 'element')), ...rest.map((m) => entries(m, 'stream'))]);
+  // Streams through the browser: at the end, for when Prism's own try fails later on.
+  const streams: VideoOption[] = [];
   const options = expanded.flat().flatMap(o => {
     const hit = media.find(m => m.url === o.stream?.url);
     if (!hit || !eligible(hit, msg.pageUrl, tab, st.settings.excludedSites)) return [o];
+    if (hit.streamKind !== 'direct') {
+      streams.push({ ...o, id: 'assist:' + o.id, label: 'Browser assist · ' + o.label, detail: 'Start in Prism • keep browser open', group: 'stream', browserAssist: true });
+      return [o];
+    }
     return [{ ...o, id: 'assist:' + o.id, label: 'Browser assist · ' + o.label, detail: 'Start in Prism • keep browser open', browserAssist: true }, { ...o, label: DIRECT_LABEL + o.label }];
   });
+  options.push(...streams);
   return { source: 'sniffed', options, ...(notice ? { notice } : {}), ...picked(options) };
+}
+
+/** The quality picked in the menu, else the one for one click. */
+async function choiceOf(o: VideoOption): Promise<StreamChoice> {
+  const quality = o.stream?.quality ? { quality: o.stream.quality } : {};
+  if (o.stream?.variantIndex !== undefined) return { variantIndex: o.stream.variantIndex, ...quality };
+  const preferred = normalizeQuality((await api.storage.local.get(QUALITY_KEY))[QUALITY_KEY]);
+  return preferred ? { maxHeight: preferred } : {};
 }
 
 /** The app may have to start (8 s) and then tries the link for up to 10 s before it answers. */
@@ -201,7 +217,7 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
   const done = () => void (incognito ? undefined : rememberSent(sent));
   // Known to be sent before, and chosen all the same: don't ask a second time.
   const again = !incognito && !!sent && (await sentAt(sent)) !== undefined;
-  const throughBrowser = async (m: MediaItem) => ({ queued: await enqueueAssist(m, title, pageUrl, { onDone: done, again, ...(tab ? { tab } : {}) }) });
+  const throughBrowser = async (m: MediaItem) => ({ queued: await enqueueAssist(m, title, pageUrl, { onDone: done, again, ...(tab ? { tab } : {}), ...(m.streamKind === 'direct' ? {} : { choice: await choiceOf(option) }) }) });
   title = permalinkTitle(tab?.url) || permalinkTitle(pageUrl) || videoTitle(title) || await tabVideoTitle(tab) || title;
   if (option.browserAssist) {
     const hit = tab?.id === undefined ? undefined : (await getTabMedia(tab.id)).find(m => m.url === option.stream?.url);
@@ -226,6 +242,11 @@ export async function sendVideo(pageUrl: string, title: string, option: VideoOpt
       option = { ...option, stream: streamOf(named(hit, option.stream.quality)!) };
       if (eligible(hit, pageUrl, tab, excluded)) popupMedia = hit;
     }
+  }
+  // A stream chosen in the page's menu: the browser fetches it if the site refuses the app.
+  if (!popupMedia && !option.formatId && option.stream && option.stream.kind !== 'direct' && tab?.id !== undefined && !incognito) {
+    const hit = (await getTabMedia(tab.id)).find((m) => m.url === option.stream!.url);
+    if (hit && eligible(hit, pageUrl, tab, (await getState()).settings.excludedSites)) popupMedia = hit;
   }
   // Known to refuse the app: don't make the user wait for the same answer again.
   if (popupMedia && !option.label.startsWith(DIRECT_LABEL) && (await routeFor(page)) === 'assist') {
@@ -291,7 +312,10 @@ async function sendSubtitles(m: MediaItem, tab: chrome.tabs.Tab | undefined): Pr
 export async function sendPickedPage(media: MediaItem | undefined, page: string, title: string, tab?: chrome.tabs.Tab): Promise<boolean> {
   if (media) {
     if (media.streamKind === 'direct') return false;
-    await sendVideo(page, title, option(media, 'stream', title), tab);
+    const preferred = normalizeQuality((await api.storage.local.get(QUALITY_KEY))[QUALITY_KEY]);
+    // The manifest's own list of qualities: the app reads it.
+    const options = preferred ? await expandStream(media, 'element', page, false) : [option(media, 'stream', title)];
+    await sendVideo(page, title, preferredOption(options, preferred) ?? options[0]!, tab);
     return true;
   }
   if (!isVideoSite(page, (await getState()).settings.videoSites)) return false;

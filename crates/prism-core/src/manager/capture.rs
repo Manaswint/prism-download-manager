@@ -1892,6 +1892,7 @@ impl Core {
                             "audio/wav" => "wav",
                             _ => return invalid(),
                         };
+                        self.replaces_damaged(&msg).await;
                         let size = msg.get("size").and_then(|v| v.as_u64());
                         let flag = |key: &str| msg.get(key).and_then(|v| v.as_bool()) == Some(true);
                         let resumable = flag("resumable") && size.is_some();
@@ -1950,7 +1951,10 @@ impl Core {
                         }
                         None => invalid(),
                     },
-                    Some("stream") => self.browser_stream(&msg),
+                    Some("stream") => {
+                        self.replaces_damaged(&msg).await;
+                        self.browser_stream(&msg)
+                    }
                     Some("work") => self.browser_work(&sid),
                     Some("answer") => self.browser_answers(&sid, &msg).await,
                     Some("pause") => self.browser_paused(&sid),
@@ -1966,7 +1970,8 @@ impl Core {
                             serde_json::json!({"ok":true,"state":"saved"})
                         }
                         Some(i) if i.status == Status::Failed => serde_json::json!({
-                            "ok":true,"state":"failed","damaged":super::playback::is_damaged(&i),"error":i.error
+                            "ok":true,"state":"failed","damaged":super::playback::is_damaged(&i),
+                            "repair":self.settings().extras.repair_damaged,"error":i.error
                         }),
                         Some(i)
                             if matches!(

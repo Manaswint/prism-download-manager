@@ -23,7 +23,11 @@ import { applyAppSettings, getConnection, getState, markConnected, markFailure, 
 import { latestLinks } from './player';
 import { isAllowedSender } from './sender';
 import { downloadPlayingVideo, initShortcut } from './shortcut';
-import { assistJobs, cancelAssist, enqueuePages, initAssistQueue, onAssistChanged, pauseAssist, pickedPages, retryAssist, runQueue } from './assist-queue';
+import { initAlerts } from './alerts';
+import { ownedPages, spaceMissing } from './picked';
+import { tabPreviews } from './previews';
+import { visiting } from './visit';
+import { assistJobs, cancelAssist, easeAssist, enqueuePages, initAssistQueue, onAssistChanged, pauseAssist, pickedPages, retryAssist, runQueue } from './assist-queue';
 import { forgetAll, sentAt } from './memory';
 import { downloadMedia, sendPickedPage, sendVideo, videoOptions } from './video';
 
@@ -57,6 +61,7 @@ else initChromiumCapture();
 initMenus();
 initShortcut();
 initAssistQueue(sendPickedPage);
+initAlerts(retryAssist);
 onAssistChanged(() => {
   api.runtime.sendMessage({ kind: 'assistChanged', jobs: assistJobs() }).catch(() => {});
 });
@@ -124,7 +129,17 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
     case 'queuePages': {
       const pages = await pickedPages(msg.pages, sender.tab);
       if (!pages.length) return { ok: false, error: t('nothingFound') } satisfies ActionResult;
+      const space = msg.anyway ? undefined : await spaceMissing(pages);
+      if (space) return { ok: false, space } satisfies ActionResult;
       return { ok: true, count: await enqueuePages(pages) } satisfies ActionResult;
+    }
+    case 'ownedPages':
+      return sender.tab?.incognito ? [] : ownedPages(msg.urls);
+    case 'buffering': {
+      if (sender.tab?.id === undefined || visiting.has(sender.tab.id)) return { ok: true };
+      const r = await native.request({ type: 'buffering' }, { timeoutMs: 4000, noLaunch: true });
+      if (r.eased) easeAssist(20_000);
+      return { ok: true };
     }
     case 'pickVideos': {
       const r = (await api.tabs.sendMessage(msg.tabId, { kind: 'startPicking' }, { frameId: 0 }).catch(() => undefined)) as ActionResult | undefined;
@@ -139,9 +154,10 @@ async function handle(msg: InternalMessage, sender: chrome.runtime.MessageSender
     case 'popupState': {
       const [state, media, tab] = await Promise.all([getState(), getTabMedia(msg.tabId), tabInfo(msg.tabId)]);
       const visible = latestLinks(visibleMedia(media));
+      const previews = visible.length ? await tabPreviews(msg.tabId, visible) : {};
       setTabCount(msg.tabId, streamRowCount(media));
       const assistKeys = visible.filter(m => eligible(m, tab?.url ?? '', tab, state.settings.excludedSites)).map(m => m.key);
-      return { connection: getConnection(), media: visible, mediaTitle: visible.length ? await tabVideoTitle(tab) : '', assistKeys, assistJobs: assistJobs(), state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
+      return { connection: getConnection(), media: visible, mediaTitle: visible.length ? await tabVideoTitle(tab) : '', assistKeys, previews, assistJobs: assistJobs(), state, ...(tab?.url ? { tabUrl: tab.url } : {}) } satisfies PopupState;
     }
     case 'refreshStatus':
       try {

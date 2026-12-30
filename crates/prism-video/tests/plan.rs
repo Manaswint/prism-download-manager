@@ -372,6 +372,7 @@ fn context_args_and_cookies() {
             ("Cookie".into(), "ignored".into()),
         ],
         want_playlist: false,
+        ..RequestContext::default()
     };
     let o = VideoOptions::default();
     let cf = PathBuf::from("c.txt");

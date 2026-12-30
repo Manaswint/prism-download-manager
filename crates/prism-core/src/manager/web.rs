@@ -169,7 +169,7 @@ impl Source {
                     .ok()
                     .and_then(|r| r.ok())
                 }
-                Err(next) => self.from_site(&item, next).await,
+                Err(next) => self.ask_site(&item, next).await,
             };
             if let Some(b) = got.filter(|b| !b.is_empty()) {
                 self.at += b.len() as u64;
@@ -184,7 +184,7 @@ impl Source {
     }
 
     /// A part the download hasn't reached (an MP4's table is often at its end).
-    async fn from_site(&mut self, item: &DownloadItem, next: u64) -> Option<Vec<u8>> {
+    async fn ask_site(&mut self, item: &DownloadItem, next: u64) -> Option<Vec<u8>> {
         if !std::mem::replace(&mut self.asked_site, true)
             && item.kind == ItemKind::Http
             && item.resumable == Some(true)
@@ -319,7 +319,6 @@ async fn phone_api(
 impl Core {
     /// The address that plays a video, finished or not.
     pub async fn watch(&self, id: &str) -> Result<String> {
-        let _rt = crate::rt::enter();
         let item = self.item(id).ok_or_else(|| anyhow!("unknown item"))?;
         ensure!(
             mime(&item.file_name).is_some() && item.kind == ItemKind::Http,

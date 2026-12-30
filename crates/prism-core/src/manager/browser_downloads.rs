@@ -101,6 +101,20 @@ impl Core {
         json!({"ok": true, "session": session, "resumable": true, "downloadId": id})
     }
 
+    /// The browser fetches a video once more because its copy doesn't play: that copy goes.
+    pub(super) async fn replaces_damaged(&self, msg: &Value) {
+        let old = msg
+            .get("replaces")
+            .and_then(Value::as_str)
+            .and_then(|s| self.browser_item(s))
+            .filter(|i| i.status == Status::Failed && super::playback::is_damaged(i));
+        if let Some(item) = old
+            && let Err(e) = self.delete_items(&[item.id], true, true).await
+        {
+            tracing::warn!("the damaged copy stays: {e:#}");
+        }
+    }
+
     /// What the browser should fetch next for a stream, and how the download stands.
     pub(super) fn browser_work(&self, session: &str) -> Value {
         let Some(work) = fetch::work(session, usize::from(jobs::STREAM_REQUESTS)) else {

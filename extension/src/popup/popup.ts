@@ -72,6 +72,14 @@ function chosenOf(g: StreamFamily): MediaItem {
   return g.ordered.find((m) => m.key === chosen.get(g.key)) ?? g.primary;
 }
 
+/** What the video looks like: the page's picture of it, else a moment of the file itself. */
+function thumb(g: StreamFamily, m: MediaItem): string {
+  const picture = [m, ...g.ordered].map((x) => state?.previews?.[x.key]).find(Boolean);
+  if (picture) return `<span class="kind thumb"><img src="${esc(picture)}" alt=""></span>`;
+  if (m.kind === 'video' && m.url.startsWith('https:')) return `<span class="kind thumb"><video src="${esc(m.url)}#t=5" preload="metadata" muted playsinline disablepictureinpicture tabindex="-1"></video></span>`;
+  return `<span class="kind">${kindIcon(m)}</span>`;
+}
+
 /** One row per stream (#230); a stream seen in several qualities gets a picker. */
 function mediaRow(g: StreamFamily): string {
   const m = chosenOf(g);
@@ -82,7 +90,7 @@ function mediaRow(g: StreamFamily): string {
           .join('')}</select>`
       : '';
   return `<div class="media" data-key="${esc(m.key)}">
-    <span class="kind">${kindIcon(m)}</span>
+    ${thumb(g, m)}
     <span class="tx"><span class="name" title="${esc(m.url)}">${esc(displayMediaName(m, state?.mediaTitle))}</span><span class="meta${picker ? ' has-variant' : ''}"><span>${esc(mediaMeta(m, !!picker))}</span>${picker}</span></span>
     <span class="media-actions">
     <button class="btn" data-act="media" data-key="${esc(m.key)}">${icons.download(14)}${t('download')}</button>
@@ -196,6 +204,7 @@ function follow(): void {
     if (!s || !state) return;
     state.media = s.media;
     state.assistKeys = s.assistKeys;
+    state.previews = s.previews;
     state.mediaTitle = s.mediaTitle;
     renderMedia();
   }, 700);

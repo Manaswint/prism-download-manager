@@ -1,5 +1,6 @@
 import { setCloseGuard } from './close-guard';
-import { mainVideo } from './main-video';
+import { watchForBuffering } from './buffering';
+import { mainVideo, previews } from './main-video';
 import { pageTitle } from './page-title';
 import { startPicking } from './picker';
 /** Content script (all frames, document_start): bypass modifier + video button. */
@@ -20,6 +21,7 @@ declare global {
 if (!window.__prismContentLoaded) {
   window.__prismContentLoaded = true;
   initBypass();
+  watchForBuffering();
   const button = new VideoButton();
 
   const apply = (raw: unknown) => {
@@ -73,6 +75,7 @@ if (!window.__prismContentLoaded) {
     if (msg?.kind === 'assistGuard') { setCloseGuard(!!(msg as { on?: boolean }).on); return false; }
     if (msg?.kind === 'playingVideo') { sendResponse(button.playingScore()); return false; }
     if (msg?.kind === 'mainVideo') { sendResponse(mainVideo(msg as { play?: boolean; src?: string })); return false; }
+    if (msg?.kind === 'previews') { sendResponse(previews()); return false; }
     if (msg?.kind === 'startPicking') { sendResponse({ ok: true, count: startPicking() }); return false; }
     if (msg?.kind === 'downloadPlaying') { sendResponse({ ok: button.downloadPlaying() }); return false; }
     if (msg?.kind !== 'showVideoMenu') return false;

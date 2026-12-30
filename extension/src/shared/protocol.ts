@@ -280,7 +280,18 @@ export interface HostPingReply extends OkReply {
 }
 
 export type AppRequest =
-  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish' | 'result' | 'pause' | 'resume' | 'sync'; sessions?: string[]; session?: string; resumable?: boolean; unattended?: boolean; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish' | 'result' | 'pause' | 'resume' | 'sync'; sessions?: string[]; replaces?: string; session?: string; resumable?: boolean; unattended?: boolean; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+  /** A stream (HLS, DASH) whose requests the browser makes for Prism. */
+  | { type: 'browserMedia'; action: 'stream'; url: string; kind: StreamKind; title: string; pageUrl: string; quality?: string; variantIndex?: number; maxHeight?: number; unattended?: boolean; replaces?: string }
+  | { type: 'browserMedia'; action: 'work'; session: string }
+  | { type: 'browserMedia'; action: 'answer'; session: string; n: number; status?: number; url?: string; contentRange?: string; length?: number; data?: string; end?: boolean; error?: string }
+  /** A video in the browser waits for its data: Prism makes room. */
+  | { type: 'buffering' }
+  /** Which of these pages' videos Prism has. */
+  | { type: 'have'; urls: string[] }
+  | { type: 'freeSpace' }
+  | { type: 'outcomes'; since?: number }
+  | { type: 'retry'; downloadId: string }
   /** Saved next to the video once that is finished; `session` or `url` says which download. */
   | { type: 'subtitles'; session?: string; url?: string; files: SubtitleFile[] }
   | HelloRequest
@@ -293,8 +304,32 @@ export type AppRequest =
   | OpenRequest
   | { type: 'hostPing' };
 
+/** One request Prism wants made for a stream. */
+export interface StreamWork {
+  n: number;
+  url: string;
+  /** First and last byte. */
+  range?: [number, number];
+  cookies: boolean;
+}
+
+export interface Outcome {
+  n: number;
+  id: string;
+  name: string;
+  ok: boolean;
+  error?: string | null;
+  /** The browser fetched it. */
+  assist: boolean;
+}
+
 export interface ReplyMap {
-  browserMedia: OkReply & { session?: string; ready?: boolean; offset?: number; resumable?: boolean; state?: 'working' | 'saved' | 'failed' | 'paused' | 'gone'; wanted?: string[]; damaged?: boolean; error?: string };
+  buffering: OkReply & { eased?: boolean };
+  have: OkReply & { have?: boolean[] };
+  freeSpace: OkReply & { free?: number | null };
+  outcomes: OkReply & { last?: number; outcomes?: Outcome[] };
+  retry: OkReply;
+  browserMedia: OkReply & { session?: string; ready?: boolean; offset?: number; resumable?: boolean; state?: 'working' | 'saved' | 'failed' | 'paused' | 'gone'; wanted?: string[] | boolean; work?: StreamWork[]; downloaded?: number; size?: number | null; damaged?: boolean; repair?: boolean; error?: string };
   subtitles: OkReply;
   hello: HelloReply;
   download: DownloadReply;

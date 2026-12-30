@@ -514,5 +514,54 @@
   },
   "saveSubtitlesHint": {
     "message": "ページのプレーヤーが字幕ファイルを提供している場合。"
+  },
+  "alertDone": {
+    "message": "ダウンロードが完了しました"
+  },
+  "alertFailed": {
+    "message": "ダウンロードに失敗しました"
+  },
+  "alertManyDone": {
+    "message": "$value1$ 件のダウンロードが完了しました",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "alerts": {
+    "message": "ブラウザーでの通知"
+  },
+  "alertsHint": {
+    "message": "ダウンロードの完了時と失敗時に知らせます。失敗したものは通知から再試行できます。"
+  },
+  "alertsAll": {
+    "message": "完了と失敗"
+  },
+  "alertsFailed": {
+    "message": "失敗のみ"
+  },
+  "alertsOff": {
+    "message": "なし"
+  },
+  "youHaveIt": {
+    "message": "保存済み"
+  },
+  "checkingSpace": {
+    "message": "空き容量を確認中…"
+  },
+  "wontFit": {
+    "message": "約 $value1$ 必要ですが、空きは $value2$ しかありません。",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      },
+      "value2": {
+        "content": "$2"
+      }
+    }
+  },
+  "downloadAnyway": {
+    "message": "それでもダウンロード"
   }
 }

@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(status(&id), Status::Queued);
         let later = add("/file/a.bin?size=6000000&throttle=1500000");
         assert_eq!(status(&later), Status::Queued);
-        core.pause_items(&[later.clone()]);
+        core.pause_items(std::slice::from_ref(&later));
         assert_eq!(status(&later), Status::Paused);
         // An hour on.
         core.0.extras.allowance.lock().since -= HOUR_MS;

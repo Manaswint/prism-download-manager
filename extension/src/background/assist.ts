@@ -11,14 +11,14 @@ export function eligible(m: MediaItem, page: string, tab: chrome.tabs.Tab | unde
 
 /** Whether the browser may fetch this media for Prism, wherever its page is now. */
 export function allowedMedia(m: MediaItem, pages: Array<string | undefined>, exclusions: string[]): boolean {
-  if (m.streamKind !== 'direct' || !allowed.has(m.mime?.toLowerCase() ?? '')) return false;
+  if (m.streamKind === 'direct' && !allowed.has(m.mime?.toLowerCase() ?? '')) return false;
   const sites = [...pages, m.frameUrl, m.url, m.originalUrl];
   if (isExcluded(sites, exclusions) || locksAccount(...sites)) return false;
   const u = new URL(m.url);
   return u.protocol === 'https:' && !u.username && !u.password;
 }
 
-function encode(bytes: Uint8Array): string {
+export function encode(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
@@ -66,6 +66,8 @@ export interface Resume {
   size: number;
   etag?: string;
   print?: string;
+  /** Fetched piece by piece (assist-stream.ts); it has no size or type of its own. */
+  stream?: boolean;
 }
 
 /** `AbortSignal.reason` of a transfer that stops but goes on later. */
@@ -83,13 +85,15 @@ export interface AssistOptions {
   /** Cancels the transfer and Prism's download with it, unless the reason is `PAUSE`. */
   signal?: AbortSignal;
   /** Bytes Prism has so far. */
-  onProgress?: (bytes: number) => void;
+  onProgress?: (bytes: number, size?: number) => void;
   /** Nobody is there to confirm the download in Prism. */
   unattended?: boolean;
   /** Bytes per second, 0 for no limit; asked before every block. */
   limit?: () => number;
   /** Another link to the same video, when the one there was is refused. */
   fresh?: () => Promise<MediaItem | undefined>;
+  /** A copy in Prism that doesn't play: this one takes its place. */
+  replaces?: string;
   /** Throws if this file isn't wanted. */
   onFile?: (print: string) => Promise<void>;
   /** The transfer can be paused and taken up again with this. */
@@ -187,7 +191,7 @@ const ask = (action: Action, session: string, offset?: number, data?: string) =>
 /** Which of these paused downloads were started again in Prism. */
 export async function wantedByApp(sessions: string[]): Promise<string[]> {
   const r = await native.request({ type: 'browserMedia', action: 'sync', sessions }, { timeoutMs: 4000, noLaunch: true });
-  return r.wanted ?? [];
+  return Array.isArray(r.wanted) ? r.wanted : [];
 }
 
 /** Why Prism takes no more blocks: paused there, or closed. Undefined for any other trouble. */
@@ -386,8 +390,8 @@ export async function assist(m: MediaItem, title: string, pageUrl: string, optio
     if (print) await options.onFile?.(print);
     options.signal?.throwIfAborted();
     const reply = await native.request({
-      type: 'browserMedia', action: 'begin', title, pageUrl: new URL(pageUrl).origin, mime, size,
-      ...(size ? { resumable: true } : {}), ...(options.unattended ? { unattended: true } : {}),
+      type: 'browserMedia', action: 'begin', title, pageUrl: pageUrl.split('#')[0]!, mime, size, ...(m.quality ? { quality: m.quality } : {}),
+      ...(size ? { resumable: true } : {}), ...(options.unattended ? { unattended: true } : {}), ...(options.replaces ? { replaces: options.replaces } : {}),
     }, { timeoutMs: 15000 });
     const session = reply.session;
     if (!session) throw new Error('This Prism version has no Browser assist. Install the custom build.');
@@ -431,8 +435,14 @@ export async function resumeAssist(url: string | undefined, resume: Resume, opti
   return { done: transfer({ offset, resumable: true }, session, { ...file, url: url ?? '' }, options) };
 }
 
+export interface Problem {
+  error: string;
+  /** It doesn't play, and Prism is set to fetch such videos again. */
+  again: boolean;
+}
+
 /** After the last block: undefined once the file is saved and plays, else what is wrong with it. */
-export async function savedProblem(session: string): Promise<string | undefined> {
+export async function savedProblem(session: string): Promise<Problem | undefined> {
   for (let wait = 500; ; wait = Math.min(wait * 1.5, 10000)) {
     const r = await ask('result', session).catch(() => undefined);
     if (r?.state === 'working') {
@@ -440,6 +450,6 @@ export async function savedProblem(session: string): Promise<string | undefined>
       continue;
     }
     // An app that can't tell: as before, its own list shows how it ended.
-    return r?.state === 'failed' ? (r.error ?? 'Prism could not save the file') : undefined;
+    return r?.state === 'failed' ? { error: r.error ?? 'Prism could not save the file', again: r.damaged === true && r.repair === true } : undefined;
   }
 }

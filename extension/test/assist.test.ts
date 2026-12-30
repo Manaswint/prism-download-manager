@@ -8,12 +8,13 @@ const page = 'https://player.example/watch';
 const item: MediaItem = { key: 'test', name: 'movie.mp4', kind: 'video', streamKind: 'direct', mime: 'video/mp4', url: 'https://media.example/movie.mp4', ts: Date.now() };
 afterEach(() => { vi.unstubAllGlobals(); request.mockReset(); });
 
-it('restricts browser assistance to direct media in ordinary tabs', () => {
+it('restricts browser assistance to videos and streams in ordinary tabs', () => {
   const tab = { id: 8, url: page, incognito: false } as chrome.tabs.Tab;
   expect(eligible(item, page, tab, [])).toBe(true);
   expect(eligible(item, page, { ...tab, incognito: true }, [])).toBe(false);
   expect(eligible(item, page, tab, ['media.example'])).toBe(false);
-  expect(eligible({ ...item, streamKind: 'hls' }, page, tab, [])).toBe(false);
+  expect(eligible({ ...item, streamKind: 'hls', mime: undefined }, page, tab, [])).toBe(true);
+  expect(eligible({ ...item, streamKind: 'hls', url: 'http://media.example/a.m3u8' }, page, tab, [])).toBe(false);
   expect(eligible({ ...item, mime: 'text/html' }, page, tab, [])).toBe(false);
 });
 

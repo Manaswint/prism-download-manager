@@ -8,6 +8,7 @@ import type { SentRef } from '../shared/messages';
 const ROUTES_KEY = 'prism.routes';
 const SENT_KEY = 'prism.sent';
 const FILES_KEY = 'prism.files';
+const PAGES_KEY = 'prism.pages';
 const ROUTE_DAYS = 30;
 const MAX_ROUTES = 200;
 const MAX_SENT = 2000;
@@ -84,6 +85,25 @@ export async function sentAt(ref: SentRef): Promise<number | undefined> {
   return (await readAll<number>(SENT_KEY))[await sentKey(ref)];
 }
 
+const pageHash = async (url: string): Promise<string> => {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url.split('#')[0]!));
+  return [...new Uint8Array(hash).subarray(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+/** The video of this page was saved. */
+export async function rememberPage(page: string): Promise<void> {
+  const key = await pageHash(page);
+  await change<number>(PAGES_KEY, MAX_SENT, (at) => at, (all) => {
+    all[key] = Date.now();
+  });
+}
+
+/** Which of these pages' videos were saved. */
+export async function savedPages(pages: string[]): Promise<boolean[]> {
+  const all = await readAll<number>(PAGES_KEY);
+  return Promise.all(pages.map(async (p) => (await pageHash(p)) in all));
+}
+
 /** A file that was saved, by the hash of its size and first bytes. */
 export async function rememberFile(print: string): Promise<void> {
   await change<number>(FILES_KEY, MAX_SENT, (at) => at, (all) => {
@@ -98,5 +118,5 @@ export async function fileSavedAt(print: string): Promise<number | undefined> {
 
 export async function forgetAll(): Promise<void> {
   await writing;
-  await api.storage.local.remove([ROUTES_KEY, SENT_KEY, FILES_KEY]);
+  await api.storage.local.remove([ROUTES_KEY, SENT_KEY, FILES_KEY, PAGES_KEY]);
 }

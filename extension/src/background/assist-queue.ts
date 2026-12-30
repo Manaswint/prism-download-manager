@@ -10,8 +10,11 @@ import type { SubtitleFile } from '../shared/protocol';
 import { t } from '../shared/i18n';
 import { isExcluded } from '../shared/rules';
 import { Interrupted, PAUSE, type Resume, assist, dropSession, eligible, resumeAssist, savedProblem, wantedByApp } from './assist';
-import { freshMedia } from './fresh';
-import { fileSavedAt, rememberFile, rememberSent } from './memory';
+import { type StreamChoice, assistStream, resumeStream } from './assist-stream';
+import { alertDone, alertFailed } from './alerts';
+import { freshMedia, preferredMedia } from './fresh';
+import { fileSavedAt, rememberFile, rememberPage, rememberSent, routeFor } from './memory';
+import { QUALITY_KEY, normalizeQuality } from '../shared/quality';
 import { native } from './native';
 import { subtitlesFor } from './page-player';
 import { tabVideoTitle } from './page-title';
@@ -40,6 +43,10 @@ interface Job extends Omit<AssistJob, 'canPause' | 'startsAt'> {
   onDone?: () => void;
   /** Wanted although this file was downloaded before. */
   again?: boolean;
+  /** Which quality of a stream. */
+  choice?: StreamChoice;
+  /** Its first copy didn't play: that one in Prism, which the next replaces. */
+  damaged?: string;
 }
 
 /** Sends what a picked page plays when the browser can't fetch it itself (video.ts). */
@@ -69,8 +76,8 @@ let saving: Promise<unknown> = Promise.resolve();
 
 /** Everything but links: signed ones expire, and are asked for again. */
 function save(): void {
-  const kept = jobs.filter((j) => j.state !== 'checking').map(({ id, title, state, received, size, error, media, page, now, unattended, resume, again }) => ({
-    id, title, state, received, size, error, page, now, unattended, resume, again,
+  const kept = jobs.filter((j) => j.state !== 'checking').map(({ id, title, state, received, size, error, media, page, now, unattended, resume, again, choice, damaged }) => ({
+    id, title, state, received, size, error, page, now, unattended, resume, again, choice, damaged,
     ...(media ? { media: { ...media, url: '', key: '', headers: undefined, frameUrl: undefined } } : {}),
   }));
   saving = saving.then(() => (kept.length ? api.storage.local.set({ [QUEUE_KEY]: kept }) : api.storage.local.remove(QUEUE_KEY)))
@@ -144,9 +151,14 @@ function optionsFor(job: Job, signal: AbortSignal) {
   let opened = false;
   return {
     signal,
-    limit: () => settings.limit * 1024,
-    onProgress: (n: number) => {
+    limit: () => {
+      const own = settings.limit * 1024;
+      return Date.now() < easedUntil ? Math.min(own || Infinity, EASED_RATE) : own;
+    },
+    ...(job.damaged ? { replaces: job.damaged } : {}),
+    onProgress: (n: number, size?: number) => {
       job.received = n;
+      if (size) job.size = size;
       changed(false);
     },
     fresh: async () => {
@@ -165,7 +177,7 @@ function optionsFor(job: Job, signal: AbortSignal) {
 async function goOn(job: Job, signal: AbortSignal): Promise<Running | undefined> {
   const { resume, media } = job;
   if (!resume || !media) return undefined;
-  const r = await resumeAssist(media.url, resume, optionsFor(job, signal));
+  const r = await (resume.stream ? resumeStream(resume, media, job.page, optionsFor(job, signal)) : resumeAssist(media.url, resume, optionsFor(job, signal)));
   if (r) return { ...r, session: resume.session, ...(resume.print ? { print: resume.print } : {}) };
   delete job.resume;
   job.received = 0;
@@ -183,6 +195,17 @@ async function begin(job: Job, signal: AbortSignal): Promise<Running> {
   }
   const options = optionsFor(job, signal);
   if (!job.media!.url && !(await options.fresh())) throw new Error('The page gave no link to the video. Open it, play the video and download it there.');
+  if (job.media!.streamKind !== 'direct') {
+    const { session, done } = await assistStream(job.media!, job.title, job.page, job.choice ?? {}, {
+      ...options,
+      ...(job.unattended ? { unattended: true } : {}),
+      onResumable: (resume) => {
+        job.resume = resume;
+      },
+    });
+    void giveSubtitles(job, session);
+    return { done, session };
+  }
   const { session, done, size, print } = await assist(job.media!, job.title, job.page, {
     ...options,
     ...(job.unattended ? { unattended: true } : {}),
@@ -197,18 +220,27 @@ async function begin(job: Job, signal: AbortSignal): Promise<Running> {
     },
   });
   job.size = size;
-  // An app that doesn't know them saves the video alone.
+  await giveSubtitles(job, session);
+  return { done, session, ...(print ? { print } : {}) };
+}
+
+/** An app that doesn't know them saves the video alone. */
+async function giveSubtitles(job: Job, session: string): Promise<void> {
   const files = (await job.subtitles) ?? [];
   if (files.length) void native.request({ type: 'subtitles', session, files }, { timeoutMs: 10000, noLaunch: true }).catch(() => {});
-  return { done, session, ...(print ? { print } : {}) };
 }
 
 /** Opens a picked page and takes its video. True when Prism downloads it by itself. */
 async function findVideo(job: Job, signal: AbortSignal): Promise<boolean> {
   if (await sendPage(undefined, job.page, job.title)) return true;
-  return visitPage(job.page, signal, async ({ media, tab }) => {
+  const preferred = normalizeQuality((await api.storage.local.get(QUALITY_KEY).catch(() => ({}) as Record<string, unknown>))[QUALITY_KEY]);
+  return visitPage(job.page, signal, async ({ media: playing, tab, sources }) => {
     const st = await getState();
     job.title = (await tabVideoTitle(tab)) || job.title;
+    // Prism fetches a stream itself where the site lets it.
+    if (playing.streamKind !== 'direct' && (await routeFor(job.page)) !== 'assist' && (await sendPage(playing, job.page, job.title, tab))) return true;
+    const media = await preferredMedia(playing, sources, preferred, signal);
+    if (media.streamKind !== 'direct' && preferred) job.choice = { maxHeight: preferred };
     if (!eligible(media, job.page, tab, st.settings.excludedSites)) {
       if (await sendPage(media, job.page, job.title, tab)) return true;
       throw new Error('This video can’t be downloaded from a list. Open its page and download it there.');
@@ -232,12 +264,26 @@ async function finished(job: Job, session?: string, print?: string): Promise<voi
     void savedProblem(session).then((problem) => {
       if (problem === undefined) {
         if (print) void rememberFile(print);
+        void rememberPage(job.page);
         remove(job);
         job.onDone?.();
+        alertDone(job.id, job.title, jobs.some((j) => j.state === 'running' || due(j)));
       } else {
-        job.state = 'failed';
-        job.error = problem;
         delete job.resume;
+        job.received = 0;
+        if (problem.again && !job.damaged) {
+          // Damaged on its way, most likely: once more, before anyone has to ask.
+          job.damaged = session;
+          job.again = true;
+          job.unattended = true;
+          job.now = true;
+          job.state = 'waiting';
+          return next();
+        }
+        if (problem.again) job.damaged = session;
+        job.state = 'failed';
+        job.error = problem.error;
+        alertFailed(job.id, job.title, problem.error);
       }
       changed();
     });
@@ -262,7 +308,17 @@ function fail(job: Job, e: Error): void {
   }
   if (!(e instanceof Interrupted) && !paused) delete job.resume;
   job.state = paused ? 'paused' : 'failed';
-  if (!paused) job.error = e.message;
+  if (paused) return;
+  job.error = e.message;
+  // One that was just clicked says so there.
+  if (job.unattended || job.resume) alertFailed(job.id, job.title, e.message);
+}
+
+/** A video in the browser waits for its data: until then the downloads here go slowly. */
+let easedUntil = 0;
+const EASED_RATE = 150 * 1024;
+export function easeAssist(ms: number): void {
+  easedUntil = Date.now() + ms;
 }
 
 /** Prism was closed: the next in line must not open it again. */
@@ -295,14 +351,15 @@ export interface AssistRequest {
   tab?: chrome.tabs.Tab;
   onDone?: () => void;
   again?: boolean;
+  choice?: StreamChoice;
 }
 
 /** Resolves true when the download waits for others, false when it has started. Throws if it can't start. */
-export async function enqueueAssist(media: MediaItem, title: string, pageUrl: string, { tab, onDone, again }: AssistRequest = {}): Promise<boolean> {
+export async function enqueueAssist(media: MediaItem, title: string, pageUrl: string, { tab, onDone, again, choice }: AssistRequest = {}): Promise<boolean> {
   await loaded();
   const job: Job = {
     id: newId(), title, state: 'waiting', received: 0, media, page: tab?.url ?? pageUrl, abort: new AbortController(),
-    ...(tab?.id !== undefined ? { tabId: tab.id } : {}), ...(onDone ? { onDone } : {}), ...(again ? { again } : {}),
+    ...(tab?.id !== undefined ? { tabId: tab.id } : {}), ...(onDone ? { onDone } : {}), ...(again ? { again } : {}), ...(choice ? { choice } : {}),
   };
   // A failed attempt at the same file is replaced, not listed twice.
   for (const j of jobs.filter((j) => j.state === 'failed' && j.title === title)) cancelJob(j);
