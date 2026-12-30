@@ -767,6 +767,9 @@ pub(crate) async fn probe(
     }
 }
 
+/// What the browser fetches at once for a stream, as its own player would.
+pub(super) const STREAM_REQUESTS: u8 = 6;
+
 // ----- spawning -----------------------------------------------------------------------------
 
 pub(crate) fn spawn(core: &Core, item: &DownloadItem) -> Result<Job> {
@@ -854,6 +857,13 @@ fn spawn_engine(core: &Core, item: &DownloadItem, media: bool) -> Result<Job> {
             .and_then(|v| serde_json::from_value::<VariantSelection>(v.clone()).ok())
         {
             m.variant = sel;
+        }
+        if let Some(session) = super::browser_downloads::stream_session(item) {
+            m.via_browser = Some(session.into());
+            m.connections = match m.connections {
+                0 => STREAM_REQUESTS,
+                n => n.min(STREAM_REQUESTS),
+            };
         }
         let core = core.clone();
         let engine = core.0.engine.clone();

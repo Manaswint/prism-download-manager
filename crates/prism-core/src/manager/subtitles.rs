@@ -54,7 +54,7 @@ impl Core {
 
     /// `Film.mp4` gets `Film.en.vtt`. A file that is already there is left alone.
     pub(super) fn save_subtitles(&self, item: &DownloadItem) {
-        let session = prism_engine::browser_media::session_of(&item.url);
+        let session = super::browser_downloads::session_of(item);
         let found = {
             let mut all = self.0.subtitles.lock();
             all.iter()

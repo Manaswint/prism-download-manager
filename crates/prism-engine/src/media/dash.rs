@@ -410,7 +410,7 @@ pub(crate) fn plan_from_mpd(
 
 /// Resolves a DASH manifest into a plan.
 pub(crate) async fn plan(
-    _client: &reqwest::Client,
+    _client: &super::Client,
     _headers: &HeaderMap,
     url: &Url,
     text: &str,

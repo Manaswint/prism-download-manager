@@ -54,6 +54,8 @@ pub struct NewItem {
     /// "Open when finished" ticked or unticked in the window (`None`: as Settings › Downloads
     /// says, #391).
     pub open_when_finished: Option<bool>,
+    /// A stream whose requests the browser makes: its session (`prism_engine::browser_fetch`).
+    pub via_browser: Option<String>,
 }
 
 pub(crate) struct PendingCapture {
@@ -382,6 +384,9 @@ impl Core {
             if let (Some(v), Some(obj)) = (n.variant, req.as_object_mut()) {
                 obj.insert("variant".into(), serde_json::json!(v));
             }
+            if let (Some(sid), Some(obj)) = (&n.via_browser, req.as_object_mut()) {
+                obj.insert("viaBrowser".into(), serde_json::json!(sid));
+            }
             Some(req)
         });
         super::extract::set_open_choice(&mut request, n.open_when_finished);
@@ -482,7 +487,7 @@ impl Core {
 
     /// [`Self::capture`] with the link already tried (`probed`), so the dialog doesn't ask the
     /// server again. `fallback_name` is the name unless the server names the file.
-    fn capture_probed(
+    pub(super) fn capture_probed(
         &self,
         mut n: NewItem,
         source: CaptureSource,
@@ -822,6 +827,9 @@ impl Core {
     pub fn cancel_capture(&self, id: &str) {
         if let Some(pending) = self.0.state.lock().captures.remove(id) {
             prism_engine::browser_media::dismiss(&pending.item.url);
+            if let Some(sid) = &pending.item.via_browser {
+                prism_engine::browser_fetch::close(sid);
+            }
         }
     }
 
@@ -1819,7 +1827,7 @@ impl Core {
         }
     }
 
-    fn excluded_site(&self, urls: &[Option<&str>]) -> bool {
+    pub(super) fn excluded_site(&self, urls: &[Option<&str>]) -> bool {
         let patterns = self.settings().capture.excluded_sites;
         urls.iter()
             .flatten()
@@ -1942,6 +1950,9 @@ impl Core {
                         }
                         None => invalid(),
                     },
+                    Some("stream") => self.browser_stream(&msg),
+                    Some("work") => self.browser_work(&sid),
+                    Some("answer") => self.browser_answers(&sid, &msg).await,
                     Some("pause") => self.browser_paused(&sid),
                     Some("resume") => {
                         let size = msg.get("size").and_then(|v| v.as_u64());
@@ -1970,6 +1981,7 @@ impl Core {
                     },
                     Some("abort") => {
                         bridge::cancel(&sid);
+                        self.drop_stream(&sid);
                         serde_json::json!({"ok":true})
                     }
                     Some(action @ ("data" | "finish")) => {
@@ -2476,8 +2488,7 @@ impl Core {
                     // path above, instead of always starting right away.
                     // Only a single direct file selected from the popup can fall back.
                     // Keep normal downloads on success, timeout or unrelated failure.
-                    let popup = direct
-                        && streams.len() == 1
+                    let popup = streams.len() == 1
                         && self.session_allowed(&urls)
                         && msg.get("popupAssist").and_then(|v| v.as_bool()) == Some(true)
                         && msg.get("incognito").and_then(|v| v.as_bool()) == Some(false)
@@ -2492,8 +2503,10 @@ impl Core {
                     if matches!(&tried, Some(Err(f)) if f.browser_only) {
                         return serde_json::json!({"ok": true, "accepted": false, "browserOnly": true});
                     }
+                    // A stream's playlist isn't the file: its name and size say nothing.
                     // The extension remembers that this site lets Prism in.
                     let verified = matches!(&tried, Some(Ok(_)));
+                    let tried = tried.filter(|_| direct);
                     let fallback = titled.filter(|_| direct);
                     return if settings.general.show_capture_dialog {
                         let info = self.capture_probed(n, CaptureSource::Browser, tried, fallback);

@@ -446,7 +446,10 @@ mod tests {
         };
         let moving = parse(Path::new("a.gif"), 100_000, &gif("20", "2.0"), None);
         assert_eq!(moving.kind, MediaKind::Video);
-        assert_eq!(moving.targets, vec![Target::Mp4, Target::Webm]);
+        assert_eq!(
+            moving.targets,
+            vec![Target::Mp4, Target::Apple, Target::Webm]
+        );
         let still = parse(Path::new("b.gif"), 10_000, &gif("1", "0.04"), None);
         assert_eq!(still.kind, MediaKind::Image);
         assert!(still.has_alpha);

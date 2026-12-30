@@ -25,6 +25,8 @@ pub enum Target {
     Png,
     Webp,
     Mp4,
+    /// An MP4 that iPhones and iPads play, made with the Mac's video chip where there is one.
+    Apple,
     Webm,
     Gif,
 }
@@ -40,7 +42,7 @@ impl Target {
             Target::Jpg => "jpg",
             Target::Png => "png",
             Target::Webp => "webp",
-            Target::Mp4 => "mp4",
+            Target::Mp4 | Target::Apple => "mp4",
             Target::Webm => "webm",
             Target::Gif => "gif",
         }
@@ -103,7 +105,13 @@ pub fn targets_for(info: &MediaInfo) -> Vec<Target> {
             Target::Flac,
             Target::Ogg,
         ],
-        MediaKind::Video => &[Target::Mp4, Target::Webm, Target::Gif, Target::Mp3],
+        MediaKind::Video => &[
+            Target::Mp4,
+            Target::Apple,
+            Target::Webm,
+            Target::Gif,
+            Target::Mp3,
+        ],
         MediaKind::Other => &[],
     };
     all.iter()
@@ -111,8 +119,34 @@ pub fn targets_for(info: &MediaInfo) -> Vec<Target> {
         .filter(|t| {
             Some(*t) != own || (*t == Target::Mp4 && info.video_codec.as_deref() != Some("h264"))
         })
+        .filter(|t| *t != Target::Apple || !plays_on_apple(info))
         .filter(|t| *t != Target::Mp3 || info.kind != MediaKind::Video || info.has_audio)
         .collect()
+}
+
+/// Apple's players take the video stream as it is.
+fn apple_video(info: &MediaInfo) -> bool {
+    let pix = info.pix_fmt.as_deref().unwrap_or("yuv420p");
+    match info.video_codec.as_deref() {
+        Some("h264") => matches!(pix, "yuv420p" | "yuvj420p"),
+        Some("hevc") => matches!(pix, "yuv420p" | "yuvj420p" | "yuv420p10le"),
+        _ => false,
+    }
+}
+
+fn apple_audio(info: &MediaInfo) -> bool {
+    info.audio_codec
+        .as_deref()
+        .is_none_or(|a| matches!(a, "aac" | "mp3" | "alac" | "ac3" | "eac3"))
+}
+
+/// Nothing to gain from another copy for an iPhone. HEVC may carry the tag that Apple's players
+/// refuse, so only H.264 counts.
+fn plays_on_apple(info: &MediaInfo) -> bool {
+    matches!(info.ext.as_str(), "mp4" | "m4v" | "mov")
+        && info.video_codec.as_deref() == Some("h264")
+        && apple_video(info)
+        && apple_audio(info)
 }
 
 /// The video stream can go into an MP4 / WebM unchanged.
@@ -280,7 +314,22 @@ pub fn convert_args(
                 ]);
                 a.extend([s("-f"), s("webm")]);
             }
-            Target::Mp4 => {
+            Target::Apple if apple_video(info) => {
+                a.extend([s("-map"), s("0:v:0"), s("-map"), s("0:a:0?")]);
+                a.extend([s("-c:v"), s("copy")]);
+                if info.video_codec.as_deref() == Some("hevc") {
+                    a.extend([s("-tag:v"), s("hvc1")]);
+                }
+                if apple_audio(info) {
+                    a.extend([s("-c:a"), s("copy")]);
+                } else {
+                    let b = if high { "192k" } else { "160k" };
+                    a.extend([s("-c:a"), s("aac"), s("-b:a"), s(b), s("-ac"), s("2")]);
+                }
+                a.extend(mov_flags());
+                a.extend([s("-f"), s("mp4")]);
+            }
+            Target::Mp4 | Target::Apple => {
                 a.extend([s("-map"), s("0:v:0"), s("-map"), s("0:a:0?")]);
                 vf(&mut a, vec![s("scale=trunc(iw/2)*2:trunc(ih/2)*2")]);
                 let (preset, crf) = if high {
@@ -366,6 +415,13 @@ pub(crate) async fn convert(
     {
         use_builtin_vorbis(&mut args);
     }
+    if target == Target::Apple
+        && super::encoders(ffmpeg)
+            .await
+            .is_some_and(|list| super::has_encoder(&list, "hevc_videotoolbox"))
+    {
+        use_video_chip(&mut args, info, quality);
+    }
     let duration = if target.is_image() {
         None
     } else {
@@ -389,6 +445,32 @@ fn use_builtin_vorbis(args: &mut Vec<String>) {
         args[i] = s("vorbis");
         args.splice(i + 1..i + 1, [s("-strict"), s("-2"), s("-ac"), s("2")]);
     }
+}
+
+/// The Mac's video chip instead of x264: many times faster, and HEVC keeps the file small.
+fn use_video_chip(args: &mut Vec<String>, info: &MediaInfo, quality: Quality) {
+    let Some(i) = args.iter().position(|a| a == "libx264") else {
+        return;
+    };
+    let ten_bit = info.pix_fmt.as_deref().is_some_and(|p| p.contains("10"));
+    let q = if quality == Quality::High { "70" } else { "58" };
+    let mut with = vec![s("hevc_videotoolbox"), s("-allow_sw"), s("1")];
+    // Only Apple's own chips encode to a quality; the others need a rate.
+    if cfg!(target_arch = "aarch64") {
+        with.extend([s("-q:v"), s(q)]);
+    } else {
+        let pixels = u64::from(info.width.unwrap_or(1920)) * u64::from(info.height.unwrap_or(1080));
+        let rate = if quality == Quality::High { 4 } else { 2 } * pixels;
+        with.extend([s("-b:v"), rate.max(800_000).to_string()]);
+    }
+    if ten_bit {
+        with.extend([s("-profile:v"), s("main10"), s("-pix_fmt"), s("p010le")]);
+    } else {
+        with.extend([s("-pix_fmt"), s("yuv420p")]);
+    }
+    with.extend([s("-tag:v"), s("hvc1")]);
+    // libx264 -preset x -crf y -pix_fmt yuv420p
+    args.splice(i..i + 7, with);
 }
 
 #[cfg(test)]
@@ -448,13 +530,19 @@ mod tests {
         mp4.video_codec = Some("hevc".into());
         assert_eq!(
             targets_for(&mp4),
-            vec![Target::Mp4, Target::Webm, Target::Gif, Target::Mp3]
+            vec![
+                Target::Mp4,
+                Target::Apple,
+                Target::Webm,
+                Target::Gif,
+                Target::Mp3
+            ]
         );
         // No sound, no MP3.
         let silent = video("vp9", None);
         assert_eq!(
             targets_for(&silent),
-            vec![Target::Mp4, Target::Webm, Target::Gif]
+            vec![Target::Mp4, Target::Apple, Target::Webm, Target::Gif]
         );
         let mut broken = video("h264", None);
         broken.problem = Some(MediaProblem::Unreadable);
@@ -512,6 +600,29 @@ mod tests {
         let a = convert_args(&video("hevc", Some("aac")), Target::Mp4, Quality::High, out).unwrap();
         assert!(has(&a, &["-preset", "medium", "-crf", "20"]));
         assert!(has(&a, &["-c:a", "copy"]));
+    }
+
+    #[test]
+    fn apple_devices_get_what_they_play() {
+        let out = Path::new("/d/out.mp4");
+        // Only the tag and the sound have to change.
+        let hevc = video("hevc", Some("opus"));
+        let a = convert_args(&hevc, Target::Apple, Quality::Standard, out).unwrap();
+        assert!(has(&a, &["-c:v", "copy", "-tag:v", "hvc1", "-c:a", "aac"]));
+        let mut vp9 = video("vp9", Some("aac"));
+        let mut a = convert_args(&vp9, Target::Apple, Quality::Standard, out).unwrap();
+        assert!(has(&a, &["-c:v", "libx264"]));
+        use_video_chip(&mut a, &vp9, Quality::Standard);
+        assert!(has(&a, &["-c:v", "hevc_videotoolbox", "-allow_sw", "1"]));
+        assert!(has(
+            &a,
+            &["-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-c:a", "copy"]
+        ));
+        assert!(!a.iter().any(|x| x == "-crf" || x == "-preset"));
+        vp9.pix_fmt = Some("yuv420p10le".into());
+        let mut a = convert_args(&vp9, Target::Apple, Quality::High, out).unwrap();
+        use_video_chip(&mut a, &vp9, Quality::High);
+        assert!(has(&a, &["-profile:v", "main10", "-pix_fmt", "p010le"]));
     }
 
     #[test]

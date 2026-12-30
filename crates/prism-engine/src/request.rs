@@ -310,6 +310,9 @@ pub struct MediaRequest {
     /// Override of [`crate::EngineConfig::max_retries`].
     #[serde(default)]
     pub max_retries: Option<u32>,
+    /// The session of the browser that makes the requests ([`crate::browser_fetch`]).
+    #[serde(default)]
+    pub via_browser: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -337,6 +340,7 @@ impl MediaRequest {
             remux: true,
             speed_limit: 0,
             max_retries: None,
+            via_browser: None,
         }
     }
 }

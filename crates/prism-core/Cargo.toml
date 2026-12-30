@@ -65,6 +65,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString"] }
 
 [dev-dependencies]
+base64 = "0.22"
 tokio = { workspace = true, features = ["test-util"] }
 sha1 = { workspace = true }
 # Writing small test archives (7z, .tar.xz).

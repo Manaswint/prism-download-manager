@@ -72,7 +72,7 @@ pub fn can_make(target: Target, encoders: &str) -> bool {
     let need: &[&str] = match target {
         Target::Mp3 => &["libmp3lame"],
         Target::Webp => &["libwebp"],
-        Target::Mp4 => &["libx264"],
+        Target::Mp4 | Target::Apple => &["libx264"],
         Target::Webm => &["libvpx-vp9", "libopus"],
         _ => &[],
     };

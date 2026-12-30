@@ -188,7 +188,7 @@ impl Source {
         if !std::mem::replace(&mut self.asked_site, true)
             && item.kind == ItemKind::Http
             && item.resumable == Some(true)
-            && prism_engine::browser_media::session_of(&item.url).is_none()
+            && super::browser_downloads::session_of(item).is_none()
         {
             let req = jobs::build_request(item, &self.core.settings()).ok()?;
             self.remote = self.core.0.engine.remote_file(&req).ok();

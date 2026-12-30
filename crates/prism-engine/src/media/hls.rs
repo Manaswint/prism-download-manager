@@ -391,7 +391,7 @@ fn media_of(text: &str) -> Result<MediaPlaylist, EngineError> {
 /// Resolves an HLS URL (master or media playlist) into a plan. The media playlists are fetched
 /// with what `headers` allows for their own addresses.
 pub(crate) async fn plan(
-    client: &reqwest::Client,
+    client: &super::Client,
     headers: &StreamHeaders,
     url: &Url,
     text: &str,

@@ -1,7 +1,10 @@
 //! Downloads whose bytes come from the browser (`prism_engine::browser_media`): pausing and going
 //! on from either side. Prism keeps the partial file, the extension keeps how to get the rest.
-use super::{Core, DownloadItem, Status};
-use prism_engine::browser_media as bridge;
+use super::{
+    CaptureSource, Core, DownloadItem, ItemKind, MediaInfo, NewItem, StartMode, Status, jobs,
+};
+use crate::settings::ConflictAction;
+use prism_engine::{VariantSelection, browser_fetch as fetch, browser_media as bridge};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -13,7 +16,158 @@ const ANSWER: Duration = Duration::from_secs(90);
 
 const NO_BROWSER: &str = "The browser hasn't continued this download. Open it with Prism's extension on, or start the download again on its page.";
 
+/// The browser's session for a stream it fetches piece by piece.
+pub(super) fn stream_session(item: &DownloadItem) -> Option<&str> {
+    item.request.as_ref()?.get("viaBrowser")?.as_str()
+}
+
+/// The browser's session, for a download whose bytes come from it.
+pub(super) fn session_of(item: &DownloadItem) -> Option<&str> {
+    bridge::session_of(&item.url).or_else(|| stream_session(item))
+}
+
 impl Core {
+    /// A stream that only the browser can open: Prism reads its playlists and puts it together,
+    /// the browser makes the requests.
+    pub(super) fn browser_stream(&self, msg: &Value) -> Value {
+        let s = |key: &str| {
+            msg.get(key)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+        };
+        let refuse = |message: &str| json!({"ok": false, "error": {"code": "browser_media", "message": message}});
+        let (Some(url), Some(page)) = (s("url"), s("pageUrl")) else {
+            return refuse("No stream given");
+        };
+        if !url.starts_with("https://") || self.excluded_site(&[Some(page), Some(url)]) {
+            return refuse("This stream can't be downloaded through the browser");
+        }
+        let kind = match s("kind") {
+            Some("hls") => ItemKind::Hls,
+            Some("dash") => ItemKind::Dash,
+            _ => return refuse("Not a stream"),
+        };
+        let number = |key: &str| msg.get(key).and_then(Value::as_u64);
+        let variant = match (number("variantIndex"), number("maxHeight")) {
+            (Some(i), _) => Some(VariantSelection::Index(i as usize)),
+            (None, Some(h)) if h > 0 => Some(VariantSelection::MaxHeight(h.min(9999) as u32)),
+            _ => None,
+        };
+        let title = s("title").unwrap_or_default();
+        let name = format!("{}.mp4", super::sanitize_name(title));
+        let session = uuid::Uuid::new_v4().to_string();
+        let n = NewItem {
+            url: url.into(),
+            kind: Some(kind),
+            file_name: Some(name.clone()),
+            referer: Some(page.into()),
+            media: Some(MediaInfo {
+                title: Some(title.into()).filter(|t: &String| !t.is_empty()),
+                page_url: Some(page.into()),
+                quality: s("quality").map(String::from),
+                ..Default::default()
+            }),
+            description: "Browser assist · Keep the browser open while it downloads.".into(),
+            open_when_finished: Some(false),
+            conflict: Some(ConflictAction::Rename),
+            variant,
+            via_browser: Some(session.clone()),
+            ..Default::default()
+        };
+        fetch::open(&session);
+        let settings = self.settings();
+        let unattended = msg.get("unattended").and_then(Value::as_bool) == Some(true);
+        let id = if unattended || !settings.general.show_capture_dialog {
+            match self.add_items(vec![n], StartMode::Now) {
+                Ok(items) => items.first().map(|i| i.id.clone()),
+                Err(e) => {
+                    fetch::close(&session);
+                    return refuse(&e.to_string());
+                }
+            }
+        } else {
+            let probe = jobs::ProbeResult {
+                final_url: url.into(),
+                file_name: name,
+                size: None,
+                mime: Some("video/mp4".into()),
+                resumable: true,
+            };
+            Some(
+                self.capture_probed(n, CaptureSource::Browser, Some(Ok(probe)), None)
+                    .id,
+            )
+        };
+        json!({"ok": true, "session": session, "resumable": true, "downloadId": id})
+    }
+
+    /// What the browser should fetch next for a stream, and how the download stands.
+    pub(super) fn browser_work(&self, session: &str) -> Value {
+        let Some(work) = fetch::work(session, usize::from(jobs::STREAM_REQUESTS)) else {
+            return match self.browser_item(session).map(|i| i.status) {
+                Some(Status::Completed) => json!({"ok": true, "state": "saved"}),
+                Some(_) => json!({"ok": true, "state": "paused"}),
+                None => json!({"ok": true, "state": "gone"}),
+            };
+        };
+        // Its dialog is still open.
+        let Some(item) = self.browser_item(session) else {
+            return json!({"ok": true, "state": "working", "work": work});
+        };
+        let state = match item.status {
+            Status::Completed => "saved",
+            Status::Failed => "failed",
+            Status::Paused | Status::Idle | Status::Queued => "paused",
+            _ => "working",
+        };
+        if state != "working" {
+            fetch::close(session);
+        }
+        json!({"ok": true, "state": state, "work": work, "downloaded": item.downloaded,
+            "size": item.size, "error": item.error})
+    }
+
+    /// A piece of a stream from the browser: how the site answered, a block of it, its end.
+    pub(super) async fn browser_answers(&self, session: &str, msg: &Value) -> Value {
+        let number = |key: &str| msg.get(key).and_then(Value::as_u64);
+        let s = |key: &str| msg.get(key).and_then(Value::as_str);
+        let Some(n) = number("n") else {
+            return json!({"ok": true, "wanted": false});
+        };
+        let mut wanted = true;
+        if let Some(status) = number("status") {
+            wanted = fetch::answer(
+                session,
+                n,
+                fetch::Head {
+                    status: status.min(999) as u16,
+                    url: s("url").unwrap_or_default().into(),
+                    content_range: s("contentRange").map(String::from),
+                    length: number("length"),
+                },
+            );
+        }
+        if let Some(data) = s("data").filter(|_| wanted) {
+            wanted = fetch::block(session, n, data).await;
+        }
+        let error = s("error").map(String::from);
+        if error.is_some() || msg.get("end").and_then(Value::as_bool) == Some(true) {
+            fetch::end(session, n, error).await;
+        }
+        json!({"ok": true, "wanted": wanted})
+    }
+
+    /// Cancelled in the browser: nobody fetches the rest.
+    pub(super) fn drop_stream(&self, session: &str) {
+        fetch::close(session);
+        if let Some(item) = self
+            .browser_item(session)
+            .filter(|i| stream_session(i).is_some())
+        {
+            self.pause_items(&[item.id]);
+        }
+    }
+
     pub(super) fn browser_item(&self, session: &str) -> Option<DownloadItem> {
         if session.is_empty() {
             return None;
@@ -21,7 +175,7 @@ impl Core {
         let st = self.0.state.lock();
         st.items
             .values()
-            .find(|i| bridge::session_of(&i.url) == Some(session))
+            .find(|i| session_of(i) == Some(session))
             .cloned()
     }
 
@@ -31,10 +185,14 @@ impl Core {
         let Some(item) = self.item(id) else {
             return false;
         };
-        let Some(session) = bridge::session_of(&item.url).map(String::from) else {
+        let Some(session) = session_of(&item).map(String::from) else {
             return false;
         };
-        if item.trashed || item.status == Status::Completed || bridge::alive(&session) {
+        if item.trashed
+            || item.status == Status::Completed
+            || bridge::alive(&session)
+            || fetch::is_open(&session)
+        {
             return false;
         }
         bridge::want(&session);
@@ -90,6 +248,20 @@ impl Core {
         let Some(item) = self.browser_item(session) else {
             return gone;
         };
+        if stream_session(&item).is_some() {
+            if item.trashed || item.status == Status::Completed {
+                return gone;
+            }
+            bridge::unwant(session);
+            fetch::open(session);
+            let _rt = crate::rt::enter();
+            if let Err(e) = self.start_item(&item.id) {
+                tracing::warn!("continue browser stream {}: {e:#}", item.id);
+                fetch::close(session);
+                return gone;
+            }
+            return json!({"ok": true});
+        }
         if bridge::alive(session) {
             return json!({"ok": true});
         }
@@ -128,7 +300,16 @@ impl Core {
     /// The browser was closed: the download doesn't run, so it isn't shown as running, and holds
     /// neither a place nor the computer awake.
     pub(super) fn pause_silent_browser_downloads(&self) {
-        for session in bridge::silent(QUIET) {
+        let streams: Vec<String> = {
+            let st = self.0.state.lock();
+            st.items
+                .values()
+                .filter(|i| i.status.is_active() && st.jobs.contains_key(&i.id))
+                .filter_map(|i| stream_session(i).map(String::from))
+                .filter(|s| !fetch::is_open(s))
+                .collect()
+        };
+        for session in streams.into_iter().chain(bridge::silent(QUIET)) {
             if let Some(item) = self.browser_item(&session) {
                 tracing::info!("the browser went quiet: {} is paused", item.id);
                 self.pause_items(&[item.id]);
@@ -175,6 +356,73 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("never: {what}");
+    }
+
+    /// Plays the browser: serves what Prism asks for until the download stops.
+    async fn serve(core: &Core, sid: &str, site: impl Fn(&str) -> (u16, String)) -> Value {
+        for _ in 0..500 {
+            let r = ask(core, "work", sid, json!({})).await;
+            for w in r["work"].as_array().into_iter().flatten() {
+                let (status, body) = site(w["url"].as_str().unwrap());
+                use base64::Engine;
+                let data = base64::engine::general_purpose::STANDARD.encode(&body);
+                let more = json!({"n": w["n"], "status": status, "url": w["url"], "length": body.len(), "data": data, "end": true});
+                ask(core, "answer", sid, more).await;
+            }
+            if r["state"] != "working" {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the stream never ended");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_is_fetched_by_the_browser_and_goes_on_after_a_pause() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = core_in(tmp.path()).await;
+        // Saved as it came: these pieces aren't a real video.
+        core.update_settings(&json!({"video": {"ffmpegPath": "/none/ffmpeg"}}))
+            .unwrap();
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900,RESOLUTION=1920x1080\nhigh.m3u8\n";
+        let list = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\na.ts\n#EXTINF:2,\nb.ts\n#EXT-X-ENDLIST\n";
+        let site = |broken: bool| {
+            move |url: &str| match url.rsplit('/').next().unwrap() {
+                "master.m3u8" => (200, master.to_string()),
+                "low.m3u8" => (200, list.to_string()),
+                "a.ts" => (200, "first".to_string()),
+                "b.ts" if broken => (403, String::new()),
+                "b.ts" => (200, "second".to_string()),
+                other => panic!("asked for {other}"),
+            }
+        };
+        let begun = ask(
+            &core,
+            "stream",
+            "",
+            json!({"url": "https://cdn.example.org/v/master.m3u8", "kind": "hls", "maxHeight": 480,
+            "pageUrl": "https://example.org/w", "title": "Sample", "unattended": true}),
+        )
+        .await;
+        let sid = begun["session"].as_str().unwrap().to_string();
+        let id = begun["downloadId"].as_str().unwrap().to_string();
+        let end = serve(&core, &sid, site(true)).await;
+        assert_eq!(end["state"], "failed", "{end}");
+        // The part that came is kept; the browser goes on with the rest.
+        until("stopped", async || core.running_count() == 0).await;
+        assert_eq!(ask(&core, "resume", &sid, json!({})).await["ok"], true);
+        let again = |url: &str| {
+            assert!(!url.ends_with("a.ts"), "fetched twice");
+            site(false)(url)
+        };
+        let end = serve(&core, &sid, again).await;
+        assert_eq!(end["state"], "saved", "{end}");
+        let item = core.item(&id).unwrap();
+        assert!(item.file_name.starts_with("Sample"));
+        assert_eq!(session_of(&item), Some(sid.as_str()));
+        let refused = json!({"url": "http://cdn.example.org/v.m3u8", "kind": "hls", "pageUrl": "https://example.org/w"});
+        assert_eq!(ask(&core, "stream", "", refused).await["ok"], false);
+        core.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

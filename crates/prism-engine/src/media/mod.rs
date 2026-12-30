@@ -158,7 +158,10 @@ pub async fn list_variants(
         })?,
         pool_max_idle: 1,
     };
-    let client = build_client(&spec)?;
+    let client = Client {
+        http: build_client(&spec)?,
+        browser: None,
+    };
     let headers = base_headers(
         &probe.headers,
         probe.cookies.as_deref(),
@@ -215,18 +218,47 @@ impl StreamHeaders {
     }
 }
 
+/// Who makes a stream's requests: Prism, or the browser for it (`browser_fetch`).
+#[derive(Debug, Clone)]
+pub(crate) struct Client {
+    http: reqwest::Client,
+    browser: Option<String>,
+}
+
+impl Client {
+    pub(crate) async fn get(
+        &self,
+        url: &Url,
+        headers: HeaderMap,
+        range: Option<(u64, u64)>,
+    ) -> Result<reqwest::Response, EngineError> {
+        if let Some(session) = &self.browser {
+            // `Cookie` stands for the stream's own site; the browser has the real ones.
+            let own = headers.contains_key(header::COOKIE);
+            let range = range.map(|(a, b)| (a, b - 1));
+            return crate::browser_fetch::get(session, url, range, own).await;
+        }
+        let mut rb = self.http.get(url.clone()).headers(headers);
+        if let Some((a, b)) = range {
+            rb = rb.header(header::RANGE, format!("bytes={a}-{}", b - 1));
+        }
+        rb.send().await.map_err(|e| {
+            if e.is_timeout() {
+                EngineError::Timeout
+            } else {
+                EngineError::network(error_chain(&e))
+            }
+        })
+    }
+}
+
 /// Fetches a small text resource (manifest).
 pub(crate) async fn fetch_text(
-    client: &reqwest::Client,
+    client: &Client,
     headers: &HeaderMap,
     url: &Url,
 ) -> Result<(String, Url), EngineError> {
-    let mut resp = client
-        .get(url.clone())
-        .headers(headers.clone())
-        .send()
-        .await
-        .map_err(|e| EngineError::network(error_chain(&e)))?;
+    let mut resp = client.get(url, headers.clone(), None).await?;
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(match status {
@@ -401,7 +433,7 @@ fn seg_file(work_dir: &Path, global: usize) -> PathBuf {
 
 /// Shared state of the segment workers.
 struct Fetch {
-    client: reqwest::Client,
+    client: Client,
     headers: StreamHeaders,
     plan: MediaPlan,
     progress: Arc<MediaProgress>,
@@ -422,11 +454,8 @@ impl Fetch {
         }
         let resp = self
             .client
-            .get(uri.clone())
-            .headers(self.headers.for_url(uri))
-            .send()
-            .await
-            .map_err(|e| EngineError::network(error_chain(&e)))?;
+            .get(uri, self.headers.for_url(uri), None)
+            .await?;
         if !resp.status().is_success() {
             return Err(EngineError::Http {
                 status: resp.status().as_u16(),
@@ -445,20 +474,10 @@ impl Fetch {
 
     /// Downloads one segment into memory (rate limited), decrypting if needed.
     async fn download(&self, seg: &MediaSegment) -> Result<Vec<u8>, EngineError> {
-        let mut rb = self
+        let mut resp = self
             .client
-            .get(seg.url.clone())
-            .headers(self.headers.for_url(&seg.url));
-        if let Some((a, b)) = seg.range {
-            rb = rb.header(header::RANGE, format!("bytes={a}-{}", b - 1));
-        }
-        let mut resp = rb.send().await.map_err(|e| {
-            if e.is_timeout() {
-                EngineError::Timeout
-            } else {
-                EngineError::network(error_chain(&e))
-            }
-        })?;
+            .get(&seg.url, self.headers.for_url(&seg.url), seg.range)
+            .await?;
         let status = resp.status().as_u16();
         let skip = match (status, seg.range) {
             (206, Some((a, _))) => {
@@ -481,7 +500,12 @@ impl Fetch {
         let mut data = Vec::with_capacity(want.unwrap_or(1 << 20) as usize);
         let mut seen = 0u64;
         loop {
-            let chunk = tokio::time::timeout(self.read_timeout, resp.chunk())
+            // The browser's bytes take a detour, with limits of its own.
+            let patience = match &self.client.browser {
+                Some(_) => Duration::from_secs(150),
+                None => self.read_timeout,
+            };
+            let chunk = tokio::time::timeout(patience, resp.chunk())
                 .await
                 .map_err(|_| EngineError::Timeout)?
                 .map_err(|e| EngineError::network(error_chain(&e)))?;
@@ -721,9 +745,16 @@ async fn run_inner(
         tls: engine.tls().map_err(fail)?,
         pool_max_idle: connections,
     };
-    let client = build_client(&spec).map_err(fail)?;
+    let client = Client {
+        http: build_client(&spec).map_err(fail)?,
+        browser: req.via_browser.clone(),
+    };
+    let cookies = match &req.via_browser {
+        Some(_) => Some("browser"),
+        None => req.cookies.as_deref(),
+    };
     let headers = StreamHeaders::new(
-        base_headers(&req.headers, req.cookies.as_deref(), req.referer.as_deref()).map_err(fail)?,
+        base_headers(&req.headers, cookies, req.referer.as_deref()).map_err(fail)?,
         req.url.clone(),
     );
 

@@ -797,7 +797,7 @@ impl Core {
                 }
             };
             if let Some(i) = self.item(id)
-                && let Some(sid) = prism_engine::browser_media::session_of(&i.url)
+                && let Some(sid) = browser_downloads::session_of(&i)
             {
                 prism_engine::browser_media::unwant(sid);
             }

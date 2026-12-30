@@ -435,7 +435,7 @@ impl Core {
             return Mended::No;
         };
         // Only the browser can fetch it again, and does (see the extension's queue).
-        if prism_engine::browser_media::session_of(&item.url).is_some()
+        if super::browser_downloads::session_of(&item).is_some()
             || item
                 .request
                 .as_ref()
@@ -534,7 +534,7 @@ impl Core {
             "n": n, "id": item.id, "name": item.file_name,
             "ok": item.status == Status::Completed, "error": item.error,
             // The extension knows about these itself.
-            "assist": prism_engine::browser_media::session_of(&item.url).is_some(),
+            "assist": super::browser_downloads::session_of(item).is_some(),
         }));
         while o.list.len() > 100 {
             o.list.pop_front();
