@@ -375,7 +375,7 @@ export function visibleItems(st: AppState): DownloadItem[] {
         if (i.grabberProject !== view.id) return false;
         break;
     }
-    if (q && !i.fileName.toLowerCase().includes(q) && !i.url.toLowerCase().includes(q) && !i.description.toLowerCase().includes(q))
+    if (q && !i.fileName.toLowerCase().includes(q) && !i.url.toLowerCase().includes(q) && !i.description.toLowerCase().includes(q) && !i.tags?.some((tag) => tag.toLowerCase().includes(q.replace(/^#/, ""))))
       return false;
     return true;
   });

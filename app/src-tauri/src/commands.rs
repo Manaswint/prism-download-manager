@@ -236,6 +236,81 @@ pub async fn set_pinned(core: State<'_, Core>, ids: Vec<String>, pinned: bool) -
     Ok(())
 }
 
+// ----- extras -------------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn set_tags(core: State<'_, Core>, ids: Vec<String>, tags: Vec<String>) -> CmdResult<()> {
+    core.set_tags(&ids, tags);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn better_copy(
+    core: State<'_, Core>,
+    id: String,
+) -> CmdResult<prism_core::manager::BetterCopy> {
+    core.better_copy(&id).await.map_err(err)
+}
+
+/// The address of a player for the download, also while it runs.
+#[tauri::command]
+pub async fn watch_item(core: State<'_, Core>, id: String) -> CmdResult<String> {
+    core.watch(&id).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn follows(core: State<'_, Core>) -> CmdResult<Vec<prism_core::manager::Follow>> {
+    Ok(core.follows())
+}
+
+#[tauri::command]
+pub async fn follow(
+    core: State<'_, Core>,
+    url: String,
+    quality: String,
+    folder: Option<PathBuf>,
+) -> CmdResult<prism_core::manager::Follow> {
+    core.follow(&url, &quality, folder).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn unfollow(core: State<'_, Core>, id: String) -> CmdResult<()> {
+    core.unfollow(&id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pause_follow(core: State<'_, Core>, id: String, paused: bool) -> CmdResult<()> {
+    core.pause_follow(&id, paused);
+    Ok(())
+}
+
+/// Looks for new videos now; how many were added.
+#[tauri::command]
+pub async fn check_follows(core: State<'_, Core>) -> CmdResult<usize> {
+    Ok(core.check_follows(true).await)
+}
+
+#[tauri::command]
+pub async fn phone_info(core: State<'_, Core>) -> CmdResult<prism_core::manager::PhoneInfo> {
+    Ok(core.phone_info())
+}
+
+#[tauri::command]
+pub async fn set_phone(
+    core: State<'_, Core>,
+    on: bool,
+    new_code: bool,
+) -> CmdResult<prism_core::manager::PhoneInfo> {
+    core.set_phone(on, new_code).map_err(err)
+}
+
+/// Bytes downloaded in this hour, and when the next one begins (ms).
+#[tauri::command]
+pub async fn data_used(core: State<'_, Core>) -> CmdResult<(u64, Option<i64>)> {
+    Ok(core.data_used())
+}
+
 #[tauri::command]
 pub async fn video_file_exists(
     core: State<'_, Core>,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Checkbox, Field, RateField, Segmented, Select, Stepper, TextArea, TextField } from "../../components/Controls";
+import { Checkbox, Field, RateField, Segmented, Select, Stepper, TextArea, TextField, splitList } from "../../components/Controls";
 import { Modal } from "../../components/Modal";
 import { FileTile } from "../../components/Visuals";
 import { Icon, type IconName } from "../../design/icons";
@@ -13,7 +13,7 @@ import { useApp, useCategoriesShown } from "../../lib/store";
 import type { Category, Queue } from "../../lib/types";
 import { attempt, toast, useUi } from "../../lib/ui";
 import { pickFolder } from "../../lib/win";
-import { propertiesTitle, showInFolderLabel } from "../../lib/platform";
+import { IS_MAC, propertiesTitle, showInFolderLabel } from "../../lib/platform";
 
 /** Renders whichever small in-window dialog is open. */
 export function Dialogs() {
@@ -26,6 +26,7 @@ export function Dialogs() {
       <DeleteDialog state={dialog?.kind === "delete" ? dialog : null} onClose={close} />
       <BatchDialog open={dialog?.kind === "batch"} onClose={close} />
       <SpeedLimitDialog ids={dialog?.kind === "speedLimit" ? dialog.ids : null} onClose={close} />
+      <TagsDialog ids={dialog?.kind === "tags" ? dialog.ids : null} onClose={close} />
       <RefreshUrlDialog id={dialog?.kind === "refreshUrl" ? dialog.id : null} onClose={close} />
       <RedownloadDialog ids={dialog?.kind === "redownload" ? dialog.ids : null} onClose={close} />
       <ArchivePasswordDialog id={dialog?.kind === "archivePassword" ? dialog.id : null} onClose={close} />
@@ -476,6 +477,60 @@ function SpeedLimitDialog({ ids, onClose }: { ids: string[] | null; onClose: () 
           </button>
         ))}
       </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------------------
+
+function TagsDialog({ ids, onClose }: { ids: string[] | null; onClose: () => void }) {
+  const items = useApp((s) => s.items);
+  const [text, setText] = useState("");
+  const current = ids?.length ? (items[ids[0]]?.tags ?? []) : [];
+  // Filled when it opens, not again while typing.
+  const [opened, setOpened] = useState<string[] | null>(null);
+  if (ids !== opened) {
+    setOpened(ids);
+    setText(current.join(", "));
+  }
+  const tags = splitList(text);
+  const known = [...new Set(Object.values(items).flatMap((i) => i.tags ?? []))].filter((x) => !tags.includes(x)).slice(0, 12);
+  const save = async () => {
+    if (!ids) return;
+    await attempt(api.setTags(ids, tags), "Could not save the tags");
+    onClose();
+  };
+  return (
+    <Modal
+      open={!!ids}
+      onClose={onClose}
+      width={420}
+      title="Tags"
+      icon={<Icon name="tag" size={18} className="text-accent" />}
+      footer={
+        <>
+          <span className="spacer" />
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
+            {t("Cancel")}
+          </button>
+          <button type="button" className="btn btn--primary" onClick={save}>
+            {t("Apply")}
+          </button>
+        </>
+      }
+    >
+      <Field label={ids && ids.length > 1 ? `Tags for ${ids.length} downloads` : "Tags"} hint={IS_MAC ? "Separated by commas. Search finds them here, and Finder and Spotlight show them on the file." : "Separated by commas. The search field finds them."}>
+        <TextField value={text} onChange={setText} label="Tags" placeholder="holiday, lectures" icon="tag" autoFocus onEnter={save} />
+      </Field>
+      {known.length > 0 && (
+        <div className="chips">
+          {known.map((x) => (
+            <button key={x} type="button" className="chip" onClick={() => setText([...tags, x].join(", "))}>
+              {x}
+            </button>
+          ))}
+        </div>
+      )}
     </Modal>
   );
 }

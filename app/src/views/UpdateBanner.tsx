@@ -17,7 +17,7 @@ tk("macOS runs Prism from a read-only copy, although it is in the Applications f
 tk("Prism runs from a place where it can't be replaced. Move it to the Applications folder, open it from there and update again.");
 
 /** Sent for a build of one's own, which the official release must not replace. */
-const CUSTOM_BUILD = tk("This is your own build of Prism. The official update would remove the features it adds, so it isn't offered here.");
+const CUSTOM_BUILD = "This is your own build of Prism. The official update would remove the features it adds, so it isn't offered here.";
 
 interface UpdateState {
   info: UpdateInfo | null;
@@ -70,7 +70,7 @@ export async function checkForUpdates(manual = false): Promise<void> {
     if (manual && !info) toast(t("Prism is up to date"), { kind: "success", ms: 2500 });
   } catch (e) {
     if (!manual) return;
-    if (String(e) === CUSTOM_BUILD) toast(t(CUSTOM_BUILD), { ms: 6000 });
+    if (String(e) === CUSTOM_BUILD) toast(CUSTOM_BUILD, { ms: 6000 });
     else toast(t("Couldn't check for updates"), { kind: "error", body: String(e) });
   }
 }

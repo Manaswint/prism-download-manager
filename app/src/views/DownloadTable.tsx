@@ -492,6 +492,7 @@ const Row = memo(function Row({
                     </span>
                   )}
                   {metaLine(item, showCats ? categories : [])}
+                  {!!item.tags?.length && <span className="name__tags"> {item.tags.map((x) => `#${x}`).join(" ")}</span>}
                 </div>
               )}
             </div>

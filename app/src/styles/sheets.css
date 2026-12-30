@@ -415,3 +415,11 @@
 .chiplist__input { flex: 1; min-width: 110px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); font: inherit; font-size: 12.5px; outline: none; }
 .chiplist__input:focus { background: var(--control-bg); box-shadow: inset 0 0 0 1px var(--accent-border); }
 .chiplist__note { font-size: 11.5px; line-height: 1.4; color: rgb(var(--warning-rgb) / 0.9); }
+
+/* Settings › Extras */
+.xrule { display: grid; grid-template-columns: 1fr 1fr 1.3fr 0.7fr auto auto; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--divider); }
+.xrule--add { grid-template-columns: 1fr auto auto auto; }
+.xrule .input { width: 100%; min-width: 0; }
+.xphone { display: flex; gap: 12px; align-items: center; }
+.xphone img { border-radius: 8px; background: #fff; }
+.xphone__btns { display: grid; gap: 8px; }

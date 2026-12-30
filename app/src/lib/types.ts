@@ -57,6 +57,8 @@ export interface DownloadItem {
   trashed: boolean;
   /** Kept in the list: Remove completed leaves it (#217). */
   pinned?: boolean;
+  /** Labels to find it by. */
+  tags?: string[];
   position: number;
   mirrors: string[];
   grabberProject?: string | null;
@@ -228,7 +230,48 @@ export type Theme = "system" | "dark" | "light";
 export type ConflictAction = "ask" | "rename" | "overwrite";
 export type Calendar = "jalali" | "gregorian";
 
+/** The first rule that fits a download picks its folder; an empty field fits everything. */
+export interface FolderRule {
+  site: string;
+  name: string;
+  folder: string;
+  tag: string;
+}
+
+/** A channel or playlist whose new videos download by themselves. */
+export interface Follow {
+  id: string;
+  url: string;
+  title: string;
+  /** "best", "audio" or the most lines ("1080"). */
+  quality: string;
+  folder?: string | null;
+  paused: boolean;
+  lastCheck: number;
+  error?: string | null;
+  added: number;
+}
+
+export interface PhoneInfo {
+  running: boolean;
+  address?: string | null;
+  code: string;
+  /** An SVG picture of the address with the code. */
+  qr?: string | null;
+  error?: string | null;
+}
+
+export type BetterCopy = { type: "started"; quality: string } | { type: "pickOnPage"; page: string };
+
 export interface Settings {
+  extras: {
+    folderRules: FolderRule[];
+    /** Most megabytes an hour, 0 = no limit. */
+    dataAllowanceMb: number;
+    repairDamaged: boolean;
+    easeOff: boolean;
+    phone: { enabled: boolean; port: number; code: string };
+  };
   general: {
     launchAtStartup: boolean;
     startMinimized: boolean;

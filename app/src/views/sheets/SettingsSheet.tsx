@@ -22,6 +22,7 @@ import type { Calendar, Settings } from "../../lib/types";
 import { attempt, toast, useUi } from "../../lib/ui";
 import { copyText, pickFile, pickFolder, pickSavePath } from "../../lib/win";
 import { scheduleSummary } from "./SchedulerSheet";
+import { ExtrasSection } from "./ExtrasSection";
 import { StatisticsSection } from "./StatisticsSection";
 import { IS_LINUX, IS_MAC, IS_WINDOWS, keyLabel } from "../../lib/platform";
 import { demoHost } from "../../lib/demoHost";
@@ -41,6 +42,7 @@ export const SECTIONS: Section[] = (
     { id: "categories", label: tk("Categories"), icon: "all" },
     { id: "browser", label: tk("Browser integration"), icon: "browser" },
     { id: "video", label: tk("Video & streams"), icon: "video" },
+    { id: "extras", label: "Extras", icon: "star" },
     { id: "models", label: tk("AI models"), icon: "model" },
     { id: "scheduler", label: tk("Scheduler"), icon: "scheduler" },
     { id: "sounds", label: tk("Notifications & sounds"), icon: "bell", group: true },
@@ -308,6 +310,8 @@ const Toggle = ({ title, hint, value, onChange, disabled }: { title: string; hin
 
 function SectionBody({ id, s }: { id: string; s: Settings }) {
   switch (id) {
+    case "extras":
+      return <ExtrasSection s={s} />;
     case "general": {
       // macOS calls the notification area the menu bar, and the texts say so everywhere else.
       const mac = document.documentElement.dataset.os === "mac";

@@ -4,13 +4,26 @@ import { actions } from "../lib/actions";
 import { api } from "../lib/api";
 import { archiveNote, isExtractable } from "../lib/archive";
 import { t } from "../lib/i18n";
-import { GIF_MAX_SECONDS, PRESETS, presetLabel, quickTargets, TARGET_NAMES } from "../lib/media";
+import { GIF_MAX_SECONDS, kindByName, PRESETS, presetLabel, quickTargets, TARGET_NAMES } from "../lib/media";
 import { canPause, canResume, displayName } from "../lib/present";
 import { useApp } from "../lib/store";
 import { mediaPath, openSend, openTools, quickConvert } from "../lib/tools";
 import { fullPath } from "../lib/paths";
-import { attempt, type MenuEntry, useUi } from "../lib/ui";
+import { openUrl } from "../lib/links";
+import { attempt, type MenuEntry, toast, useUi } from "../lib/ui";
 import { propertiesLabel, showInFolderLabel } from "../lib/platform";
+
+/** Looks for the same video in a better quality; the old copy goes once the new one plays. */
+async function getBetterCopy(id: string) {
+  toast("Looking for a better quality…", { ms: 2500 });
+  const found = await attempt(api.betterCopy(id), "No better copy");
+  if (found?.type === "started") {
+    toast(`Downloading ${found.quality}`, { body: "It takes the old copy's place, name and folder once it is checked." });
+  } else if (found) {
+    toast("Pick the better quality on its page", { body: "What you download there within a day replaces this copy.", ms: 6000 });
+    await openUrl(found.page);
+  }
+}
 
 export function itemMenu(ids: string[]): MenuEntry[] {
   const st = useApp.getState();
@@ -87,6 +100,15 @@ export function itemMenu(ids: string[]): MenuEntry[] {
         ]
       : [];
 
+  // Before it is finished: from the parts that are there, the rest as it comes.
+  const watchable = one?.kind === "http" && !done && one.downloaded > 0 && /\.(mp4|m4v|mov|webm|mp3|m4a)$/i.test(one.fileName);
+  const watch: MenuEntry[] = watchable
+    ? [{ label: "Watch now", icon: "video", onSelect: () => void attempt(api.watchItem(one.id).then(openUrl), "Prism can't play this yet") }]
+    : [];
+  const better: MenuEntry[] =
+    done && one && !received && !st.missing[one.id] && kindByName(one.fileName) === "video" && (one.kind === "video" || one.media?.pageUrl)
+      ? [{ label: "Get a better copy", icon: "download-again", onSelect: () => void getBetterCopy(one.id) }]
+      : [];
   const sendEntry: MenuEntry[] = sendable ? [{ label: t("Send with Prism Send…"), icon: "send", onSelect: () => openSend(list.map((i) => fullPath(i.saveDir, i.fileName))) }] : [];
   const downloadEntries: MenuEntry[] = received
     ? []
@@ -107,13 +129,16 @@ export function itemMenu(ids: string[]): MenuEntry[] {
   return [
     { label: t("Open"), icon: "open-file", kbd: "Enter", disabled: !done, onSelect: () => one && actions.open(one.id) },
     { label: showInFolderLabel(), icon: "folder-open", disabled: !one, onSelect: () => one && actions.reveal(one.id) },
+    ...watch,
     ...sendEntry,
     ...archive,
     ...tools,
+    ...better,
     ...downloadEntries,
     { separator: true },
     { label: t("Move to folder…"), icon: "folder-open", onSelect: () => void actions.moveToFolder(ids) },
     { label: t("Move to category"), icon: "tag", submenu: categoryEntries },
+    { label: "Tags…", icon: "tag", onSelect: () => ui.openDialog({ kind: "tags", ids }) },
     { label: t("Move to queue"), icon: "queue", submenu: queueEntries },
     { label: t("Move up in queue"), icon: "chevron-up", disabled: !inQueue, onSelect: () => actions.moveInQueue(ids, -1) },
     { label: t("Move down in queue"), icon: "chevron-down", disabled: !inQueue, onSelect: () => actions.moveInQueue(ids, 1) },

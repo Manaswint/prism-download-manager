@@ -422,3 +422,4 @@
 .iconpick__btn { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--text-secondary); }
 .iconpick__btn:hover { background: var(--state-hover); color: var(--text-primary); }
 .iconpick__btn.on { background: var(--state-selected); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.name__tags { color: var(--accent); }

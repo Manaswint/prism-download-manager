@@ -34,8 +34,8 @@ describe("tools", () => {
     expect(kindByName("notes.pdf")).toBe("other");
     expect(quickTargets("song.flac")).toEqual(["mp3", "m4a", "wav"]);
     expect(quickTargets("song.mp3")).toEqual(["m4a", "wav", "flac"]);
-    expect(quickTargets("clip.mkv")).toEqual(["mp4", "mp3", "webm", "gif"]);
-    expect(quickTargets("clip.mp4")).toEqual(["mp3", "webm", "gif"]);
+    expect(quickTargets("clip.mkv")).toEqual(["mp4", "mp3", "webm", "gif", "apple"]);
+    expect(quickTargets("clip.mp4")).toEqual(["mp3", "webm", "gif", "apple"]);
     expect(quickTargets("photo.png")).toEqual(["jpg", "webp"]);
     expect(quickTargets("setup.exe")).toEqual([]);
   });

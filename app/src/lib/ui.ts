@@ -20,6 +20,7 @@ export type Dialog =
   | { kind: "delete"; ids: string[]; trash: boolean; withFiles?: boolean }
   | { kind: "batch" }
   | { kind: "speedLimit"; ids: string[] }
+  | { kind: "tags"; ids: string[] }
   | { kind: "refreshUrl"; id: string }
   | { kind: "redownload"; ids: string[] }
   | { kind: "archivePassword"; id: string }

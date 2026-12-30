@@ -5,15 +5,18 @@
 import type { MediaFile, MediaJob, MediaRequest, ShrinkPlan, ToolsRequest } from "./media";
 import type {
   BatchInfo,
+  BetterCopy,
   Bootstrap,
   CaptureInfo,
   Category,
   CoreEvent,
   DownloadItem,
   ExtractOutcome,
+  Follow,
   GrabberConfig,
   GrabberProject,
   ItemDetails,
+  PhoneInfo,
   PostAction,
   Queue,
   Settings,
@@ -274,6 +277,19 @@ export const api = {
   removeCompleted: () => invoke<void>("remove_completed"),
   /** Keep downloads in the list when Remove completed clears the others (#217). */
   setPinned: (ids: string[], pinned: boolean) => invoke<void>("set_pinned", { ids, pinned }),
+  setTags: (ids: string[], tags: string[]) => invoke<void>("set_tags", { ids, tags }),
+  betterCopy: (id: string) => invoke<BetterCopy>("better_copy", { id }),
+  /** The address of a player for it, also while it downloads. */
+  watchItem: (id: string) => invoke<string>("watch_item", { id }),
+  follows: () => invoke<Follow[]>("follows"),
+  follow: (url: string, quality: string, folder: string | null) => invoke<Follow>("follow", { url, quality, folder }),
+  unfollow: (id: string) => invoke<void>("unfollow", { id }),
+  pauseFollow: (id: string, paused: boolean) => invoke<void>("pause_follow", { id, paused }),
+  checkFollows: () => invoke<number>("check_follows"),
+  phoneInfo: () => invoke<PhoneInfo>("phone_info"),
+  setPhone: (on: boolean, newCode: boolean) => invoke<PhoneInfo>("set_phone", { on, newCode }),
+  /** Bytes downloaded in this hour, and when the next one begins. */
+  dataUsed: () => invoke<[number, number | null]>("data_used"),
   /** Finished downloads whose file is gone from its folder (#225). */
   missingFiles: () => invoke<string[]>("missing_files"),
   statistics: () => invoke<Statistics>("statistics"),

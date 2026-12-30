@@ -11,6 +11,7 @@ import type {
   Category,
   CoreEvent,
   DownloadItem,
+  Follow,
   GrabberProject,
   ItemDetails,
   Progress,
@@ -165,7 +166,12 @@ function demoParam(name: string): string | null {
   return typeof location === "undefined" ? null : new URLSearchParams(location.search).get(name);
 }
 
+const follows: Follow[] = [
+  { id: "f1", url: "https://www.youtube.com/@example/videos", title: "Example Channel", quality: "1080", folder: null, paused: false, lastCheck: now - 1_200_000, error: null, added: 4 },
+];
+
 const settings: Settings = {
+  extras: { folderRules: [{ site: "example.org", name: "", folder: "Manuals", tag: "work" }], dataAllowanceMb: 0, repairDamaged: true, easeOff: true, phone: { enabled: false, port: 47990, code: "" } },
   general: { launchAtStartup: true, startMinimized: false, closeToTray: true, hideTrayIcon: false, showCaptureDialog: true, skipDialogForCategorized: false, showProgressWindow: false, progressWindowInBackgroundOnly: false, showCompletionDialog: true, completionWindowInBackgroundOnly: false, notifications: true, confirmDelete: true, useTrash: true, checkUpdates: true, language: "", removeDeletedFiles: false, hideDockIcon: false },
   appearance: { theme: (demoParam("theme") as "dark" | "light" | null) ?? "system", accent: "prism", density: demoParam("density") === "compact" ? "compact" : "comfortable", motion: "system", reduceTransparency: false, windowMaterial: false, lightweight: demoParam("lightweight") === "1", visibleColumns: ["name", "size", "status", "progress", "speed", "eta", "added"], compactView: demoParam("compact") === "1", showCategories: true },
   downloads: { defaultDir: "C:\\Users\\you\\Downloads", useCategoryFolders: true, defaultConnections: 8, maxConnections: 32, conflict: "ask", maxRetries: 20, maxSimultaneous: 0, speedLimit: 5 * MB, speedLimiterEnabled: false, verifyChecksums: true, autoStart: true, useServerTimestamp: false, markOfTheWeb: true, openWhenFinished: false, openTypes: ["pdf"], secondaryAction: { type: "later" } },
@@ -938,6 +944,34 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
       emit({ type: "itemUpdated", payload: { ...items[id] } });
     }
   },
+  set_tags: ({ ids, tags }) => {
+    for (const id of ids as string[]) {
+      if (!items[id]) continue;
+      items[id].tags = tags as string[];
+      emit({ type: "itemUpdated", payload: { ...items[id] } });
+    }
+  },
+  better_copy: () => ({ type: "started", quality: "1080p" }),
+  watch_item: () => "https://example.com/",
+  follows: () => structuredClone(follows),
+  follow: ({ url, quality, folder }) => {
+    const f: Follow = { id: `f${follows.length + 1}`, url: String(url), title: String(url), quality: String(quality), folder: (folder as string | null) ?? null, paused: false, lastCheck: Date.now(), added: 0 };
+    follows.push(f);
+    return f;
+  },
+  unfollow: ({ id }) => void follows.splice(0, follows.length, ...follows.filter((f) => f.id !== id)),
+  pause_follow: ({ id, paused }) => {
+    const f = follows.find((x) => x.id === id);
+    if (f) f.paused = !!paused;
+  },
+  check_follows: () => 0,
+  phone_info: () => ({ running: settings.extras.phone.enabled, address: settings.extras.phone.enabled ? "http://192.168.1.20:47990" : null, code: "482913", qr: null, error: null }),
+  set_phone: ({ on }) => {
+    settings.extras.phone.enabled = !!on;
+    emit({ type: "settingsChanged", payload: structuredClone(settings) });
+    return { running: !!on, address: on ? "http://192.168.1.20:47990" : null, code: "482913", qr: null, error: null };
+  },
+  data_used: () => [312 * MB, Date.now() + 1_500_000],
   empty_trash: () => removeWhere((i) => i.trashed),
   assign_to_queue: ({ ids, queueId }) => {
     for (const id of ids as string[]) {

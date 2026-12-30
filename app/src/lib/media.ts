@@ -6,7 +6,7 @@ import { fileExtension, formatBytes, formatClock } from "./format";
 import { t, tk } from "./i18n";
 
 export type MediaKind = "image" | "audio" | "video" | "other";
-export type MediaTarget = "mp3" | "m4a" | "wav" | "flac" | "ogg" | "jpg" | "png" | "webp" | "mp4" | "webm" | "gif";
+export type MediaTarget = "mp3" | "m4a" | "wav" | "flac" | "ogg" | "jpg" | "png" | "webp" | "mp4" | "apple" | "webm" | "gif";
 export type Quality = "standard" | "high";
 export type MediaProblem =
   | "unreadable"
@@ -136,10 +136,12 @@ export function quickTargets(name: string): MediaTarget[] {
   const kind = kindByName(name);
   const list: MediaTarget[] = kind === "image" ? ["jpg", "png", "webp"] : kind === "audio" ? ["mp3", "m4a", "wav", "flac"] : kind === "video" ? ["mp4", "mp3", "webm", "gif"] : [];
   // A moving GIF: a video for the tools, but its menu shows video formats.
-  return list.filter((x) => x !== own).slice(0, 4);
+  const quick = list.filter((x) => x !== own).slice(0, 4);
+  // An MP4 may hold a video format Apple's players refuse, too.
+  return kind === "video" && fileExtension(name) !== "gif" ? [...quick, "apple"] : quick;
 }
 
-export const TARGET_NAMES: Record<MediaTarget, string> = { mp3: "MP3", m4a: "M4A", wav: "WAV", flac: "FLAC", ogg: "OGG", jpg: "JPG", png: "PNG", webp: "WebP", mp4: "MP4", webm: "WebM", gif: "GIF" };
+export const TARGET_NAMES: Record<MediaTarget, string> = { mp3: "MP3", m4a: "M4A", wav: "WAV", flac: "FLAC", ogg: "OGG", jpg: "JPG", png: "PNG", webp: "WebP", mp4: "MP4", apple: "iPhone & iPad (MP4)", webm: "WebM", gif: "GIF" };
 
 /** A short line under a format: what it's good for (no codec names). */
 export function targetHint(target: MediaTarget, from: MediaKind): string {
@@ -162,6 +164,8 @@ export function targetHint(target: MediaTarget, from: MediaKind): string {
       return t("Small, for the web");
     case "mp4":
       return t("Plays everywhere");
+    case "apple":
+      return "Made with the Mac's video chip";
     case "webm":
       return t("For the web");
     case "gif":
