@@ -9,7 +9,7 @@ import type { AssistJob, PickedPage } from '../shared/messages';
 import type { SubtitleFile } from '../shared/protocol';
 import { t } from '../shared/i18n';
 import { isExcluded } from '../shared/rules';
-import { Interrupted, PAUSE, type Resume, assist, dropSession, eligible, resumeAssist, savedProblem } from './assist';
+import { Interrupted, PAUSE, type Resume, assist, dropSession, eligible, resumeAssist, savedProblem, wantedByApp } from './assist';
 import { freshMedia } from './fresh';
 import { fileSavedAt, rememberFile, rememberSent } from './memory';
 import { native } from './native';
@@ -254,13 +254,30 @@ function fail(job: Job, e: Error): void {
     if (job.resume) void dropSession(job.resume.session);
     return remove(job);
   }
+  if (e instanceof Interrupted && e.why !== 'lost') {
+    // Paused in Prism, or Prism was closed: it goes on when it is started there again.
+    if (e.why === 'away') away = true;
+    job.state = 'paused';
+    return;
+  }
   if (!(e instanceof Interrupted) && !paused) delete job.resume;
   job.state = paused ? 'paused' : 'failed';
   if (!paused) job.error = e.message;
 }
 
+/** Prism was closed: the next in line must not open it again. */
+let away = false;
+
+/** Paused here, started again in Prism: goes on. */
+async function syncWithApp(): Promise<void> {
+  const held = jobs.filter((j) => j.resume && j.state !== 'running' && j.state !== 'checking');
+  if (!held.length) return;
+  const wanted = await wantedByApp(held.map((j) => j.resume!.session)).catch((): string[] => []);
+  for (const j of held) if (wanted.includes(j.resume?.session ?? '')) await goOnNow(j).catch(() => {});
+}
+
 function next(): void {
-  const waiting = busy() ? undefined : jobs.find(due);
+  const waiting = busy() || away ? undefined : jobs.find(due);
   if (waiting) void start(waiting).catch(() => {});
   else changed();
 }
@@ -268,6 +285,7 @@ function next(): void {
 /** Starts what is due: every minute, and when the browser starts. */
 export async function runQueue(): Promise<void> {
   await loaded();
+  await syncWithApp();
   if (!busy() && jobs.some(due)) next();
 }
 
@@ -359,6 +377,13 @@ export async function retryAssist(id: string): Promise<void> {
   await loaded();
   const job = jobs.find((j) => j.id === id && (j.state === 'failed' || j.state === 'paused' || j.state === 'waiting'));
   if (!job) return;
+  // Asked for by hand: Prism may be opened for it.
+  if (job.resume) await native.request({ type: 'status' }, { timeoutMs: 15000 }).catch(() => {});
+  await goOnNow(job);
+}
+
+async function goOnNow(job: Job): Promise<void> {
+  if (!jobs.includes(job) || job.state === 'running' || job.state === 'checking') return;
   job.state = 'waiting';
   job.now = true;
   if (busy()) changed();
@@ -388,6 +413,14 @@ export function initAssistQueue(sender: PageSender): void {
   sendPage = sender;
   onAssistChanged(() => void updateGuard());
   void runQueue();
+  native.onResult((ok) => {
+    if (!ok || !away) return;
+    away = false;
+    void runQueue();
+  });
+  setInterval(() => {
+    if (!away && native.connected) void loaded().then(syncWithApp);
+  }, 5000);
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[ASSIST_KEY]) return;
     settings = normalizeAssist(changes[ASSIST_KEY].newValue);

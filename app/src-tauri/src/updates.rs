@@ -75,6 +75,15 @@ fn install_error(e: &str) -> String {
 const UPDATE_ENDPOINT: &str =
     "https://github.com/FortoGraphy/prism-download-manager/releases/latest/download/latest.json";
 
+/// A build of one's own (`1.4.5-assist.1`): the official release counts as newer, but would take
+/// away what the build adds, so it is never offered or installed.
+fn is_custom_build() -> bool {
+    prism_core::APP_VERSION.contains("-assist")
+}
+
+/// Translated by the update banner (`UpdateBanner.tsx`).
+const CUSTOM_BUILD: &str = "This is your own build of Prism. The official update would remove the features it adds, so it isn't offered here.";
+
 /// The updater, through the proxy set in Settings › Proxy (#381). Without one it keeps its
 /// own behaviour: the system proxy.
 fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
@@ -96,6 +105,9 @@ pub async fn check_update(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
     if crate::packaged::is_packaged() {
         return Ok(None);
     }
+    if is_custom_build() {
+        return Err(CUSTOM_BUILD.into());
+    }
     let update = updater(&app)?.check().await.map_err(|e| {
         tracing::info!("update check failed: {e}");
         e.to_string()
@@ -110,6 +122,9 @@ pub async fn check_update(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> CmdResult<()> {
+    if is_custom_build() {
+        return Err(CUSTOM_BUILD.into());
+    }
     if !can_self_update() {
         return Err("This installation is updated by your package manager or by hand.".into());
     }

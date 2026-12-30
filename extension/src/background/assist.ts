@@ -1,4 +1,5 @@
 import { native } from './native';
+import { NativeError } from '../shared/correlator';
 import type { MediaItem } from '../shared/media';
 import { isExcluded, locksAccount } from '../shared/rules';
 
@@ -71,7 +72,12 @@ export interface Resume {
 export const PAUSE = 'pause';
 
 /** Stopped, with everything so far safe in Prism. */
-export class Interrupted extends Error {}
+export class Interrupted extends Error {
+  /** `paused`: in Prism; `away`: Prism was closed; `lost`: the site stopped answering. */
+  constructor(message: string, readonly why: 'paused' | 'away' | 'lost' = 'lost') {
+    super(message);
+  }
+}
 
 export interface AssistOptions {
   /** Cancels the transfer and Prism's download with it, unless the reason is `PAUSE`. */
@@ -174,9 +180,27 @@ async function fingerprint(size: number, head: Uint8Array): Promise<string> {
   return [...new Uint8Array(hash).subarray(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-type Action = 'ready' | 'finish' | 'data' | 'abort' | 'result';
+type Action = 'ready' | 'finish' | 'data' | 'abort' | 'result' | 'pause';
 const ask = (action: Action, session: string, offset?: number, data?: string) =>
   native.request({ type: 'browserMedia', action, session, offset, data }, { timeoutMs: 18000, noLaunch: true });
+
+/** Which of these paused downloads were started again in Prism. */
+export async function wantedByApp(sessions: string[]): Promise<string[]> {
+  const r = await native.request({ type: 'browserMedia', action: 'sync', sessions }, { timeoutMs: 4000, noLaunch: true });
+  return r.wanted ?? [];
+}
+
+/** Why Prism takes no more blocks: paused there, or closed. Undefined for any other trouble. */
+async function whyStopped(session: string): Promise<'paused' | 'away' | undefined> {
+  for (let i = 0; ; i++) {
+    const r = await ask('result', session).catch(() => undefined);
+    if (!r) return 'away';
+    if (r.state === 'paused') return 'paused';
+    // Pausing takes it a moment: what it has is written first.
+    if (r.state !== 'working' || i >= 8) return undefined;
+    await sleep(250);
+  }
+}
 
 /** Ends a paused download in Prism. */
 export async function dropSession(session: string): Promise<void> {
@@ -215,7 +239,12 @@ async function transfer(from: Start, session: string, src: Source, { signal, onP
   signal?.addEventListener('abort', stop);
   const flush = async () => {
     const size = filled;
-    if (size) await ask('data', session, sent, encode(block.subarray(0, size)));
+    if (size) {
+      await ask('data', session, sent, encode(block.subarray(0, size))).catch((e) => {
+        refused = true;
+        throw e;
+      });
+    }
     sent += size;
     filled = 0;
     onProgress?.(sent);
@@ -239,6 +268,7 @@ async function transfer(from: Start, session: string, src: Source, { signal, onP
   };
   // A dropped connection is worth keeping what is there; a wrong file or a failing app is not.
   let worthKeeping = false;
+  let refused = false;
   try {
     await whenReady(session, signal);
     flushed = Date.now();
@@ -284,8 +314,12 @@ async function transfer(from: Start, session: string, src: Source, { signal, onP
     if (from.resumable && (signal?.aborted ? signal.reason === PAUSE : worthKeeping)) {
       // Best effort: what isn't passed on is fetched again.
       if (filled) await ask('data', session, sent, encode(block.subarray(0, filled))).then(() => onProgress?.(sent + filled), () => {});
+      // Prism shows it as paused, too. One that doesn't know this waits as before.
+      await ask('pause', session).catch(() => {});
       throw new Interrupted(signal?.aborted ? '' : (e as Error).message);
     }
+    const why = from.resumable && refused && !signal?.aborted ? await whyStopped(session) : undefined;
+    if (why) throw new Interrupted('', why);
     console.warn('[prism] browser transfer stopped:', (e as Error).message);
     await dropSession(session);
     throw e;
@@ -378,12 +412,19 @@ export async function resumeAssist(url: string | undefined, resume: Resume, opti
   const { session, ...file } = resume;
   let offset: number;
   try {
+    await native.request({ type: 'browserMedia', action: 'resume', session, mime: file.mime, size: file.size }, { timeoutMs: 18000, noLaunch: true });
+  } catch (e) {
+    // Refused: an older Prism that never let go of it, or one that doesn't have it any more.
+    if (!(e instanceof NativeError) || e.code !== 'browser_media') throw new Interrupted('', 'away');
+  }
+  try {
     offset = await whenReady(session, options.signal);
   } catch (e) {
     if (options.signal?.aborted) throw e;
     // Its last block may have arrived just before the browser closed.
-    // No answer at all: the app was closed, and what it held is gone.
-    const state = (await ask('result', session).catch(() => undefined))?.state;
+    const state = (await ask('result', session).catch(() => {
+      throw new Interrupted('', 'away');
+    })).state;
     return state === 'saved' || state === 'working' ? { done: Promise.resolve() } : undefined;
   }
   options.onProgress?.(offset);

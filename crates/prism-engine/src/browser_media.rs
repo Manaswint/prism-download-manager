@@ -3,7 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use reqwest::ResponseBuilderExt;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -58,9 +58,15 @@ pub fn start(mime: &str, size: Option<u64>, resumable: bool) -> Option<String> {
         return None;
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let (tx, rx) = mpsc::channel(3);
     map.insert(
         id.clone(),
+        Session::new(mime, size, resumable && size.is_some()),
+    );
+    Some(id)
+}
+impl Session {
+    fn new(mime: &str, size: Option<u64>, resumable: bool) -> Self {
+        let (tx, rx) = mpsc::channel(3);
         Session {
             tx,
             rx: Some(rx),
@@ -69,10 +75,48 @@ pub fn start(mime: &str, size: Option<u64>, resumable: bool) -> Option<String> {
             offset: 0,
             busy: false,
             mime: mime.into(),
-            resumable: resumable && size.is_some(),
-        },
-    );
-    Some(id)
+            resumable,
+        }
+    }
+}
+/// A new stream for a download that was paused: the engine asks for the bytes it lacks.
+pub fn reopen(id: &str, mime: &str, size: u64) -> bool {
+    let mut map = sessions();
+    if map.contains_key(id) {
+        return true;
+    }
+    if map.len() >= 16 || size == 0 {
+        return false;
+    }
+    map.insert(id.into(), Session::new(mime, Some(size), true));
+    WANTED.lock().unwrap().remove(id);
+    true
+}
+/// Whether the browser can still send to it.
+pub fn alive(id: &str) -> bool {
+    sessions().contains_key(id)
+}
+/// Downloads started again in Prism, which only their browser can go on with.
+static WANTED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+/// Ask the browser to go on; it looks every few seconds.
+pub fn want(id: &str) {
+    WANTED.lock().unwrap().insert(id.into());
+}
+/// Not any more: paused or deleted meanwhile.
+pub fn unwant(id: &str) {
+    WANTED.lock().unwrap().remove(id);
+}
+/// Whether the browser is still being asked.
+pub fn wanted(id: &str) -> bool {
+    WANTED.lock().unwrap().contains(id)
+}
+/// Running streams that got nothing for `quiet`: the browser was closed or lost its connection.
+pub fn silent(quiet: Duration) -> Vec<String> {
+    sessions()
+        .iter()
+        .filter(|(_, s)| s.resumable && s.rx.is_none() && !s.busy && s.touched.elapsed() > quiet)
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 /// The URL only identifies the local job. The original signed link stays in the browser.
 pub fn address(id: &str, ext: &str) -> String {
@@ -145,14 +189,21 @@ pub async fn push(id: &str, offset: u64, data: Option<&str>) -> Option<()> {
 pub(crate) fn matches(url: &Url) -> bool {
     url.host_str() == Some(HOST)
 }
-pub(crate) fn response(url: &Url) -> Option<reqwest::Response> {
+/// `from`: where a request for a range starts. Only a stream that can be paused answers it as one.
+pub(crate) fn response(url: &Url, from: Option<u64>) -> Option<reqwest::Response> {
     let id = url.path_segments()?.next()?;
-    let (rx, mime, size, wait) = {
+    let (rx, mime, size, wait, from) = {
         let mut map = sessions();
         let s = map.get_mut(id)?;
-        s.touched = Instant::now();
         let wait = if s.resumable { RESUMABLE_WAIT } else { WAIT };
-        (s.rx.take()?, s.mime.clone(), s.size, wait)
+        let from = from.filter(|_| s.resumable);
+        if from.is_some_and(|f| s.size.is_none_or(|n| f >= n)) {
+            return None;
+        }
+        s.touched = Instant::now();
+        let rx = s.rx.take()?;
+        s.offset = from.unwrap_or(0);
+        (rx, s.mime.clone(), s.size, wait, from)
     };
     let stream = futures_util::stream::unfold(Some(rx), move |state| async move {
         let mut rx = state?;
@@ -171,7 +222,14 @@ pub(crate) fn response(url: &Url) -> Option<reqwest::Response> {
         .url(url.clone())
         .header("content-type", mime);
     if let Some(n) = size {
-        builder = builder.header("content-length", n);
+        builder = builder.header("content-length", n - from.unwrap_or(0));
+        if let Some(from) = from {
+            // The id stands for the file: the extension checks that a new link leads to the same.
+            builder = builder
+                .status(206)
+                .header("content-range", format!("bytes {from}-{}/{n}", n - 1))
+                .header("etag", format!("\"{id}\""));
+        }
     }
     Some(
         builder

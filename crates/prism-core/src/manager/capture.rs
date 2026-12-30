@@ -1816,7 +1816,7 @@ impl Core {
             .any(|u| patterns.iter().any(|p| site_matches(u, p)))
     }
 
-    async fn handle_message(&self, mut msg: serde_json::Value) -> serde_json::Value {
+    pub(super) async fn handle_message(&self, mut msg: serde_json::Value) -> serde_json::Value {
         // The browser's session (#268): a site without leave keeps its cookies and sign-in
         // headers out of everything below.
         let urls = ["url", "finalUrl", "pageUrl", "referrer"]
@@ -1883,9 +1883,17 @@ impl Core {
                         let url = bridge::address(&id, ext);
                         let name = typed_video_name(&s("title").unwrap_or_default(), ext)
                             .unwrap_or_else(|| format!("Media.{ext}"));
-                        let n=NewItem{url:url.clone(),file_name:Some(name.clone()),kind:Some(ItemKind::Http),size,
-                            description:"Browser assist · Start now and keep the browser open. To restart, select Browser assist again.".into(),
-                            open_when_finished:Some(false),conflict:Some(ConflictAction::Rename),..Default::default()};
+                        let n = NewItem {
+                            url: url.clone(),
+                            file_name: Some(name.clone()),
+                            kind: Some(ItemKind::Http),
+                            size,
+                            description:
+                                "Browser assist · Keep the browser open while it downloads.".into(),
+                            open_when_finished: Some(false),
+                            conflict: Some(ConflictAction::Rename),
+                            ..Default::default()
+                        };
                         // Queued in the browser, for the night or from a list: nobody is there to
                         // confirm it now.
                         if flag("unattended") {
@@ -1917,28 +1925,32 @@ impl Core {
                         }
                         None => invalid(),
                     },
-                    // After the last block: whether the file was saved and plays.
-                    Some("result") => {
-                        let item = (!sid.is_empty())
-                            .then(|| {
-                                let st = self.0.state.lock();
-                                st.items
-                                    .values()
-                                    .find(|i| bridge::session_of(&i.url) == Some(&sid))
-                                    .cloned()
-                            })
-                            .flatten();
-                        match item {
-                            Some(i) if i.status == Status::Completed => {
-                                serde_json::json!({"ok":true,"state":"saved"})
-                            }
-                            Some(i) if i.status == Status::Failed => serde_json::json!({
-                                "ok":true,"state":"failed","damaged":super::playback::is_damaged(&i),"error":i.error
-                            }),
-                            Some(_) => serde_json::json!({"ok":true,"state":"working"}),
-                            None => serde_json::json!({"ok":true,"state":"gone"}),
-                        }
+                    Some("pause") => self.browser_paused(&sid),
+                    Some("resume") => {
+                        let size = msg.get("size").and_then(|v| v.as_u64());
+                        self.browser_resumes(&sid, &s("mime").unwrap_or_default(), size)
+                            .await
                     }
+                    Some("sync") => self.browser_syncs(&msg),
+                    // After the last block: whether the file was saved and plays.
+                    Some("result") => match self.browser_item(&sid) {
+                        Some(i) if i.status == Status::Completed => {
+                            serde_json::json!({"ok":true,"state":"saved"})
+                        }
+                        Some(i) if i.status == Status::Failed => serde_json::json!({
+                            "ok":true,"state":"failed","damaged":super::playback::is_damaged(&i),"error":i.error
+                        }),
+                        Some(i)
+                            if matches!(
+                                i.status,
+                                Status::Paused | Status::Idle | Status::Queued
+                            ) =>
+                        {
+                            serde_json::json!({"ok":true,"state":"paused"})
+                        }
+                        Some(_) => serde_json::json!({"ok":true,"state":"working"}),
+                        None => serde_json::json!({"ok":true,"state":"gone"}),
+                    },
                     Some("abort") => {
                         bridge::cancel(&sid);
                         serde_json::json!({"ok":true})
@@ -1955,7 +1967,15 @@ impl Core {
                         } else {
                             None
                         };
-                        if bridge::push(&sid, offset, data).await.is_some() {
+                        // With the last byte the engine is done and may have hung up already.
+                        let whole = || {
+                            data.is_none()
+                                && self.browser_item(&sid).is_some_and(|i| {
+                                    i.size == Some(offset)
+                                        && !matches!(i.status, Status::Paused | Status::Failed)
+                                })
+                        };
+                        if bridge::push(&sid, offset, data).await.is_some() || whole() {
                             serde_json::json!({"ok":true})
                         } else {
                             invalid()

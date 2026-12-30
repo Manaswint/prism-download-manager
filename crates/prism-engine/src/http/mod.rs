@@ -330,7 +330,8 @@ pub fn one_request_only(url: &Url) -> bool {
         let h = h.trim_end_matches('.').to_ascii_lowercase();
         h == "bcbits.com" || h.ends_with(".bcbits.com")
     });
-    bandcamp || expires_soon(url)
+    // The browser sends its file in one go, too.
+    bandcamp || expires_soon(url) || crate::browser_media::matches(url)
 }
 
 /// A pre-signed link that stops working within minutes: S3, Cloudflare R2 and Google Cloud

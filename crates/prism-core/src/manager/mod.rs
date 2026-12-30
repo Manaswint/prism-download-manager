@@ -6,6 +6,7 @@
 //! back through an outcome channel; a few periodic tasks drive progress events
 //! (250 ms), resume checkpoints (2 s) and queue/schedule evaluation (1 s).
 
+mod browser_downloads;
 mod capture;
 mod control;
 mod extract;
@@ -730,6 +731,9 @@ impl Core {
     }
 
     pub(crate) fn start_item(&self, id: &str) -> Result<()> {
+        if self.waits_for_browser(id) {
+            return Ok(());
+        }
         let item = {
             let mut st = self.0.state.lock();
             // Two callers at once (a click and the queue) must not make two jobs for one file.
@@ -779,6 +783,11 @@ impl Core {
                     false
                 }
             };
+            if let Some(i) = self.item(id)
+                && let Some(sid) = prism_engine::browser_media::session_of(&i.url)
+            {
+                prism_engine::browser_media::unwant(sid);
+            }
             if !job_exists {
                 // Queued/idle items simply leave the queue's waiting list.
                 self.with_item(id, |i| {
@@ -1284,6 +1293,7 @@ impl Core {
             loop {
                 tick.tick().await;
                 core.queue_tick();
+                core.pause_silent_browser_downloads();
             }
         });
     }

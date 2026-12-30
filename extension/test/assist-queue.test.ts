@@ -3,11 +3,15 @@ import type { MediaItem } from '../src/shared/media';
 
 /** A stand-in for Prism: sessions with their bytes, as the app keeps them. */
 const app = vi.hoisted(() => ({
-  sessions: new Map<string, { bytes: number[]; size: number; done?: boolean }>(),
+  sessions: new Map<string, { bytes: number[]; size: number; done?: boolean; paused?: boolean }>(),
   begun: [] as Array<Record<string, unknown>>,
   sent: [] as Array<Record<string, unknown>>,
   damaged: false,
+  closed: false,
+  wanted: [] as string[],
+  onResult: (_ok: boolean) => {},
   request: async (m: Record<string, any>) => {
+    if (app.closed) throw new Error('Prism is not running');
     app.sent.push(m);
     if (m.type !== 'browserMedia') return { ok: true };
     if (m.action === 'begin') {
@@ -17,8 +21,12 @@ const app = vi.hoisted(() => ({
       return { ok: true, session, resumable: m.resumable };
     }
     const s = app.sessions.get(m.session);
-    if (m.action === 'result') return { ok: true, state: !s ? 'gone' : !s.done ? 'working' : app.damaged ? 'failed' : 'saved', error: app.damaged ? 'The video is damaged' : undefined };
+    if (m.action === 'sync') return { ok: true, wanted: app.wanted.splice(0) };
+    if (m.action === 'result') return { ok: true, state: !s ? 'gone' : s.paused ? 'paused' : !s.done ? 'working' : app.damaged ? 'failed' : 'saved', error: app.damaged ? 'The video is damaged' : undefined };
     if (!s) throw new Error('expired');
+    if (m.action === 'pause') s.paused = true;
+    if (m.action === 'resume') s.paused = false;
+    if (m.action === 'data' && s.paused) throw new Error('expired');
     if (m.action === 'ready') return { ok: true, ready: true, offset: s.bytes.length };
     if (m.action === 'abort') app.sessions.delete(m.session);
     if (m.action === 'finish') s.done = true;
@@ -29,7 +37,7 @@ const app = vi.hoisted(() => ({
     return { ok: true };
   },
 }));
-vi.mock('../src/background/native', () => ({ native: { request: app.request } }));
+vi.mock('../src/background/native', () => ({ native: { request: app.request, connected: true, onResult: (cb: (ok: boolean) => void) => void (app.onResult = cb) } }));
 
 const stored: Record<string, unknown> = {};
 const change: Array<(c: Record<string, { newValue: unknown }>, area: string) => void> = [];
@@ -111,7 +119,8 @@ beforeEach(() => {
   app.sessions.clear();
   app.begun.length = 0;
   app.sent.length = 0;
-  app.damaged = false;
+  app.damaged = app.closed = false;
+  app.wanted = [];
   file = film(7);
   gate = async () => {};
 });
@@ -130,6 +139,38 @@ describe('browser downloads', () => {
     await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 3000);
     expect(app.begun.length).toBe(1);
     expect(whole('s1')).toBe(true);
+  });
+
+  it('follows a pause and a start in Prism', async () => {
+    const q = await browser();
+    let pieces = 0;
+    gate = async () => { if (++pieces === 8) app.sessions.get('s1')!.paused = true; };
+    await q.enqueueAssist(media(), 'Film', PAGE);
+    await vi.waitFor(() => expect(q.assistJobs()[0]?.state).toBe('paused'), 3000);
+    await q.runQueue();
+    expect(q.assistJobs()[0]?.state).toBe('paused');
+    app.wanted = ['s1'];
+    await q.runQueue();
+    await vi.waitFor(() => expect(q.assistJobs()).toEqual([]), 3000);
+    expect(app.begun.length).toBe(1);
+    expect(whole('s1')).toBe(true);
+  });
+
+  it('keeps its place while Prism is closed and starts nothing else', async () => {
+    const q = await browser();
+    let pieces = 0;
+    gate = async () => { if (++pieces === 8) app.closed = true; };
+    await q.enqueueAssist(media(), 'Film', PAGE);
+    await q.enqueueAssist({ ...media(), url: 'https://cdn.test/other' }, 'Next', PAGE);
+    await vi.waitFor(() => expect(q.assistJobs()[0]?.state).toBe('paused'), 3000);
+    const asked = app.sent.length;
+    await q.runQueue();
+    expect(q.assistJobs().map((j) => j.state)).toEqual(['paused', 'waiting']);
+    expect(app.sent.length).toBe(asked);
+    app.closed = false;
+    await q.retryAssist(q.assistJobs()[0]!.id);
+    await vi.waitFor(() => expect(whole('s1')).toBe(true), 3000);
+    expect(app.begun[0]!.title).toBe('Film');
   });
 
   it('goes on after the browser was closed, with a fresh link, and stores no signed one', async () => {

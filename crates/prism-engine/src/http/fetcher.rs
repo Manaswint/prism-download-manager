@@ -205,7 +205,7 @@ impl HttpFetcher {
         if_range: Option<&str>,
     ) -> Result<reqwest::Response, FetchError> {
         if crate::browser_media::matches(url) {
-            return crate::browser_media::response(url).ok_or_else(|| {
+            return crate::browser_media::response(url, range.map(|r| r.0)).ok_or_else(|| {
                 FetchError::fatal(EngineError::network(
                     "Browser session ended. Select Browser assist again",
                 ))
