@@ -62,7 +62,8 @@ const VIDEO_EXT = /\.(mp4|m4v|webm|mov|mkv|avi|ts|m3u8|mpd)$/i;
 
 export function opaqueVideoName(name: string): boolean {
   const stem = name.replace(VIDEO_EXT, '').trim();
-  return /^(?:(?:video|clip|file)[-_ ]*)?\d+(?:[-_.]\d+)*(?:[-_ ]\d+p)?$/i.test(stem)
+  if (/^(?:remote_control|videoplayback|get_file)$/i.test(stem)) return true;
+  return /^(?:(?:video|clip|file)[-_ ]*)?\d+(?:[-_.]\d+)*(?:[-_ ](?:\d+p|hd|sd|fhd|uhd|[24]k))?$/i.test(stem)
     || /^(?:[a-f\d]{16,}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(stem);
 }
 

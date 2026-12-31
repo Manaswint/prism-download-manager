@@ -7,6 +7,7 @@ import { showUnreachable } from './badge';
 import { collectAndSend } from './collect';
 import { actionTimeout, cookieHeaderFor, userAgent } from './context';
 import { native } from './native';
+import { tabVideoTitle } from './page-title';
 import { sendPlayingMedia } from './video';
 
 type Ctx = chrome.contextMenus.ContextType;
@@ -33,12 +34,14 @@ export async function createMenus(): Promise<void> {
 export async function sendSingleLink(url: string, referrer: string | undefined, tab: chrome.tabs.Tab | undefined, source: DownloadRequest['source']): Promise<void> {
   const incognito = !!tab?.incognito;
   const filename = filenameFromUrl(url);
+  const title = await tabVideoTitle(tab);
   const msg: DownloadRequest = {
     type: 'download',
     url,
     ...(referrer ? { referrer } : {}),
     ...(tab?.url ? { pageUrl: tab.url } : {}),
     ...(filename ? { filename } : {}),
+    ...(title ? { title } : {}),
     method: 'GET',
     // A magnet link (#197) has no site whose cookies could come along.
     cookies: isHandoffUrl(url) ? await cookieHeaderFor(url, incognito) : '',

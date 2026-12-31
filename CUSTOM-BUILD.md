@@ -1,6 +1,6 @@
 # This build
 
-Prism 1.4.5 with additions, for macOS and Chromium browsers. Version `1.4.5-assist.1`, extension `1.4.14`. It doesn't take the official updates, which don't have these additions.
+Prism 1.4.5 with additions, for macOS and Chromium browsers. Version `1.4.5-assist.2`, extension `1.4.15`. It doesn't take the official updates, which don't have these additions.
 
 **In the browser**
 

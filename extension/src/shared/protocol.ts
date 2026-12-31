@@ -122,6 +122,8 @@ export interface DownloadRequest extends DownloadPayload {
   userAgent: string;
   incognito: boolean;
   source: DownloadSource;
+  /** `contextMenu`: the page's title, for a video the server names only with a number. */
+  title?: string;
   /** Epoch ms after which the app must not open a dialog (it answers accepted: false). */
   deadline?: number;
   /**

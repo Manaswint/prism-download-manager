@@ -5,8 +5,10 @@
 import { api } from '../shared/api';
 import type { BatchItem, BatchKind, BatchRequest } from '../shared/protocol';
 import { filenameFromUrl } from '../shared/rules';
+import { namedVideo } from '../shared/titles';
 import { actionTimeout, cookieCache, tabInfo, userAgent } from './context';
 import { native } from './native';
+import { tabVideoTitle } from './page-title';
 import { playerEndpoint } from './player';
 import { sendPlayingMedia } from './video';
 
@@ -156,7 +158,9 @@ export async function collectAndSend(tabId: number, mode: BatchKind, frameId?: n
   }
   const items: BatchItem[] = await Promise.all(
     rest.map(async (it) => {
-      const filename = filenameFromUrl(it.url);
+      // A player's file named after its page when its own name is only a number.
+      const own = filenameFromUrl(it.url);
+      const filename = own && it.kind === 'video' && it.text === res.title.replace(/\s+/g, ' ').trim().slice(0, 200) ? namedVideo(own, await tabVideoTitle(tab)) : own;
       return {
         url: it.url,
         referrer: res.pageUrl,

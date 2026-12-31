@@ -78,3 +78,8 @@ describe('localized video permalinks', () => {
     expect(permalinkTitle('https://player.example/fr/videos/another-title/')).toBe('');
   });
 });
+
+it('takes the number a site gives its files for no name', () => {
+  for (const n of ['9136_1440p.mp4', '9136.mp4', '9136_hd.mp4', 'remote_control.mp4']) expect(namedVideo(n, 'A Walk in the Hills')).toBe('A Walk in the Hills.mp4');
+  for (const n of ['Trailer_1080p.mp4', 'Apollo 13.mp4']) expect(namedVideo(n, 'A Walk in the Hills')).toBe(n);
+});
