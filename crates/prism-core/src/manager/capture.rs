@@ -454,6 +454,7 @@ impl Core {
             resume: None,
             media: n.media.clone(),
             pinned: false,
+            link_step: None,
             tags,
         }
     }

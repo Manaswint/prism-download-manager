@@ -1652,5 +1652,10 @@
   "A proxy just for some sites": "Պրոքսի միայն որոշ կայքերի համար",
   "List them in Settings › Proxy; everything else connects directly.": "Նշեք դրանք Կայանքներ › Պրոքսի բաժնում․ մնացածը միանում է ուղիղ։",
   "A tidier list": "Ավելի կոկիկ ցանկ",
-  "Finished downloads can leave the list right away, in Settings › General.": "Ավարտված ներբեռնումները կարող են անմիջապես հեռանալ ցանկից՝ Կայանքներ › Ընդհանուր բաժնում։"
+  "Finished downloads can leave the list right away, in Settings › General.": "Ավարտված ներբեռնումները կարող են անմիջապես հեռանալ ցանկից՝ Կայանքներ › Ընդհանուր բաժնում։",
+  "Getting a new link": "Նոր հղման ստացում",
+  "Step 1 of 3: Asking your browser": "Քայլ 1՝ 3-ից. հարցում դիտարկիչին",
+  "Step 2 of 3: Your browser opens the video's page": "Քայլ 2՝ 3-ից. դիտարկիչը բացում է տեսանյութի էջը",
+  "Step 3 of 3: Going on with the new link": "Քայլ 3՝ 3-ից. շարունակում է նոր հղումով",
+  "What is already downloaded is kept.": "Արդեն ներբեռնվածը պահպանվում է։"
 }

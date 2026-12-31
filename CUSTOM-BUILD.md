@@ -1,12 +1,12 @@
 # This build
 
-Prism 1.4.5 with additions, for macOS and Chromium browsers. Version `1.4.5-assist.4`, extension `1.4.17`. It doesn't take the official updates, which don't have these additions.
+Prism 1.4.5 with additions, for macOS and Chromium browsers. Version `1.4.5-assist.5`, extension `1.4.17`. It doesn't take the official updates, which don't have these additions.
 
 **In the browser**
 
 - Downloads that only the browser may make go through it, single files and streams (HLS, DASH) alike. Copy-protected video is left alone.
 - They show as paused when paused, and survive closing the browser or Prism.
-- A link that stops working is replaced: the browser takes a new one from the video's page, in the same quality, and the download goes on where it stopped.
+- A link that stops working is replaced: the browser takes a new one from the video's page, in the same quality, and the download goes on where it stopped. While it waits, Prism shows "Getting a new link" and its three steps, not a failure.
 - Alerts for finished and failed downloads, with a button to try again.
 - Picked videos come in the quality chosen for one click, where the page offers it. Those already here are marked, and a batch that won't fit on the disk says so first.
 - Pictures in the popup's list of videos.

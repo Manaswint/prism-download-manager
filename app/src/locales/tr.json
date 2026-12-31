@@ -1652,5 +1652,10 @@
   "A proxy just for some sites": "Yalnızca bazı siteler için proxy",
   "List them in Settings › Proxy; everything else connects directly.": "Bunları Ayarlar › Proxy bölümünde listeleyin; geri kalan her şey doğrudan bağlanır.",
   "A tidier list": "Daha düzenli bir liste",
-  "Finished downloads can leave the list right away, in Settings › General.": "Tamamlanan indirmeler listeden hemen çıkabilir: Ayarlar › Genel."
+  "Finished downloads can leave the list right away, in Settings › General.": "Tamamlanan indirmeler listeden hemen çıkabilir: Ayarlar › Genel.",
+  "Getting a new link": "Yeni bağlantı alınıyor",
+  "Step 1 of 3: Asking your browser": "Adım 1/3: Tarayıcınıza soruluyor",
+  "Step 2 of 3: Your browser opens the video's page": "Adım 2/3: Tarayıcınız videonun sayfasını açıyor",
+  "Step 3 of 3: Going on with the new link": "Adım 3/3: Yeni bağlantıyla devam ediliyor",
+  "What is already downloaded is kept.": "İndirilmiş olan kısım korunur."
 }

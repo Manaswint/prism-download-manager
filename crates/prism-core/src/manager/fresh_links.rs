@@ -4,6 +4,7 @@ use super::{Core, DownloadItem, ItemKind, ItemPatch, Status, browser_downloads};
 use crate::events::CoreEvent;
 use prism_engine::EngineError;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -38,6 +39,11 @@ fn refused(error: &str) -> bool {
     ]
     .iter()
     .any(|e| e.user_message() == error)
+}
+
+/// Not paused, started or finished meanwhile.
+fn waits(item: &DownloadItem) -> bool {
+    matches!(item.status, Status::Queued | Status::Failed)
 }
 
 /// The page to ask, for a video the browser found on one.
@@ -100,7 +106,12 @@ impl Core {
             },
         );
         tracing::info!("the link of {id} stopped working: asking the browser for a new one");
-        self.with_item(&id, |i| i.error = Some(ASKING.into()));
+        // It waits, as one in a queue does; nothing starts it before the answer.
+        self.with_item(&id, |i| {
+            i.status = Status::Queued;
+            i.error = Some(ASKING.into());
+            i.link_step = Some(1);
+        });
         let core = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(PICKED_UP).await;
@@ -124,7 +135,9 @@ impl Core {
 
     fn link_failed(&self, id: &str, why: &str) {
         let item = self.with_item(id, |i| {
-            (i.status == Status::Failed).then(|| {
+            waits(i).then(|| {
+                i.status = Status::Failed;
+                i.link_step = None;
                 i.error = Some(why.into());
                 i.clone()
             })
@@ -144,12 +157,24 @@ impl Core {
         );
     }
 
+    /// Those that wait for an answer: no queue starts them.
+    pub(super) fn waiting_for_links(&self) -> HashSet<String> {
+        let links = self.0.extras.links.lock();
+        links
+            .iter()
+            .filter(|(_, a)| a.waiting)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Started by hand while it waits: that counts anew.
     pub(super) fn forget_question(&self, id: &str) {
         let mut links = self.0.extras.links.lock();
         if links.get(id).is_some_and(|a| a.waiting) {
             links.remove(id);
         }
+        drop(links);
+        self.with_item(id, |i| i.link_step = i.link_step.filter(|s| *s == 3));
     }
 
     /// For the extension: the pages it should get a new link from. Each is told once.
@@ -164,9 +189,7 @@ impl Core {
         };
         ids.into_iter()
             .filter_map(|id| {
-                let item = self
-                    .item(&id)
-                    .filter(|i| !i.trashed && i.status == Status::Failed);
+                let item = self.item(&id).filter(|i| !i.trashed && waits(i));
                 let mut links = self.0.extras.links.lock();
                 // Deleted, or started by hand meanwhile.
                 let Some(item) = item else {
@@ -178,6 +201,7 @@ impl Core {
                 if item.error.as_deref() == Some(NO_BROWSER) {
                     self.ask_again(&item);
                 }
+                self.with_item(&id, |i| i.link_step = Some(2));
                 let n = self.0.extras.links.lock().get(&id)?.n;
                 Some(json!({
                     "id": id, "n": n, "page": page_of(&item)?, "url": item.url, "size": item.size,
@@ -219,10 +243,7 @@ impl Core {
                 _ => return gone,
             }
         }
-        if self
-            .item(id)
-            .is_none_or(|i| i.trashed || i.status != Status::Failed)
-        {
+        if self.item(id).is_none_or(|i| i.trashed || !waits(&i)) {
             return gone;
         }
         let url = s("url")
@@ -247,6 +268,7 @@ impl Core {
         }
         self.with_item(id, |i| {
             i.error = None;
+            i.link_step = Some(3);
             if let Some(r) = i.request.as_mut().and_then(Value::as_object_mut) {
                 r.insert("cookies".into(), json!(s("cookies")));
                 if let Some(ua) = s("userAgent") {
@@ -267,7 +289,7 @@ impl Core {
                 .values()
                 .filter(|i| {
                     !i.trashed
-                        && i.status == Status::Failed
+                        && i.status != Status::Completed
                         && matches!(i.error.as_deref(), Some(ASKING | NO_BROWSER))
                 })
                 .cloned()

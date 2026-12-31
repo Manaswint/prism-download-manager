@@ -1652,5 +1652,10 @@
   "A proxy just for some sites": "Διακομιστής μεσολάβησης μόνο για ορισμένους ιστότοπους",
   "List them in Settings › Proxy; everything else connects directly.": "Ορίστε τους στις Ρυθμίσεις › Διακομιστής μεσολάβησης. Όλα τα άλλα συνδέονται απευθείας.",
   "A tidier list": "Πιο τακτοποιημένη λίστα",
-  "Finished downloads can leave the list right away, in Settings › General.": "Οι ολοκληρωμένες λήψεις μπορούν να φεύγουν αμέσως από τη λίστα, στις Ρυθμίσεις › Γενικά."
+  "Finished downloads can leave the list right away, in Settings › General.": "Οι ολοκληρωμένες λήψεις μπορούν να φεύγουν αμέσως από τη λίστα, στις Ρυθμίσεις › Γενικά.",
+  "Getting a new link": "Λήψη νέου συνδέσμου",
+  "Step 1 of 3: Asking your browser": "Βήμα 1 από 3: Ερώτηση στο πρόγραμμα περιήγησης",
+  "Step 2 of 3: Your browser opens the video's page": "Βήμα 2 από 3: Το πρόγραμμα περιήγησης ανοίγει τη σελίδα του βίντεο",
+  "Step 3 of 3: Going on with the new link": "Βήμα 3 από 3: Συνέχεια με τον νέο σύνδεσμο",
+  "What is already downloaded is kept.": "Ό,τι έχει ήδη ληφθεί διατηρείται."
 }

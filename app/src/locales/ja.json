@@ -1628,5 +1628,10 @@
   "A proxy just for some sites": "一部のサイトだけプロキシを使用",
   "List them in Settings › Proxy; everything else connects directly.": "「設定 › プロキシ」で指定します。それ以外は直接接続します。",
   "A tidier list": "すっきりしたリスト",
-  "Finished downloads can leave the list right away, in Settings › General.": "完了したダウンロードをすぐにリストから外せます。「設定 › 一般」で設定できます。"
+  "Finished downloads can leave the list right away, in Settings › General.": "完了したダウンロードをすぐにリストから外せます。「設定 › 一般」で設定できます。",
+  "Getting a new link": "新しいリンクを取得中",
+  "Step 1 of 3: Asking your browser": "ステップ 1/3: ブラウザーに問い合わせ中",
+  "Step 2 of 3: Your browser opens the video's page": "ステップ 2/3: ブラウザーが動画のページを開いています",
+  "Step 3 of 3: Going on with the new link": "ステップ 3/3: 新しいリンクで続行中",
+  "What is already downloaded is kept.": "ダウンロード済みの部分は保持されます。"
 }

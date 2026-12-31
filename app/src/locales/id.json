@@ -1628,5 +1628,10 @@
   "A proxy just for some sites": "Proxy hanya untuk beberapa situs",
   "List them in Settings › Proxy; everything else connects directly.": "Cantumkan di Pengaturan › Proxy; yang lainnya terhubung langsung.",
   "A tidier list": "Daftar yang lebih rapi",
-  "Finished downloads can leave the list right away, in Settings › General.": "Unduhan yang selesai bisa langsung keluar dari daftar, di Pengaturan › Umum."
+  "Finished downloads can leave the list right away, in Settings › General.": "Unduhan yang selesai bisa langsung keluar dari daftar, di Pengaturan › Umum.",
+  "Getting a new link": "Mengambil tautan baru",
+  "Step 1 of 3: Asking your browser": "Langkah 1 dari 3: Meminta ke browser Anda",
+  "Step 2 of 3: Your browser opens the video's page": "Langkah 2 dari 3: Browser Anda membuka halaman video",
+  "Step 3 of 3: Going on with the new link": "Langkah 3 dari 3: Melanjutkan dengan tautan baru",
+  "What is already downloaded is kept.": "Yang sudah diunduh tetap disimpan."
 }

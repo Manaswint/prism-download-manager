@@ -173,6 +173,10 @@ pub struct DownloadItem {
     /// The user's labels, to find it by.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// How far getting a new link is, once the old one stopped working: 1 the browser is asked,
+    /// 2 it opens the video's page, 3 the download goes on with the new link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_step: Option<u8>,
 }
 
 impl DownloadItem {

@@ -533,6 +533,7 @@ fn row_to_item(r: &Row<'_>) -> DbResult<DownloadItem> {
         resume: opt_json_col(r, 26)?,
         media: opt_json_col(r, 27)?,
         pinned: r.get(28)?,
+        link_step: None,
         tags: json_col(r, 29)?,
     })
 }

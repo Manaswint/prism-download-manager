@@ -1700,5 +1700,10 @@
   "A proxy just for some sites": "Proxy jen pro některé weby",
   "List them in Settings › Proxy; everything else connects directly.": "Vypište je v Nastavení › Proxy. Všechno ostatní se připojí přímo.",
   "A tidier list": "Uklizenější seznam",
-  "Finished downloads can leave the list right away, in Settings › General.": "Dokončená stahování mohou ze seznamu hned zmizet. Najdete to v Nastavení › Obecné."
+  "Finished downloads can leave the list right away, in Settings › General.": "Dokončená stahování mohou ze seznamu hned zmizet. Najdete to v Nastavení › Obecné.",
+  "Getting a new link": "Získává se nový odkaz",
+  "Step 1 of 3: Asking your browser": "Krok 1 ze 3: Dotaz na prohlížeč",
+  "Step 2 of 3: Your browser opens the video's page": "Krok 2 ze 3: Prohlížeč otevírá stránku videa",
+  "Step 3 of 3: Going on with the new link": "Krok 3 ze 3: Pokračuje se s novým odkazem",
+  "What is already downloaded is kept.": "Co je už stažené, zůstane."
 }

@@ -2636,6 +2636,8 @@ async fn a_link_that_stops_working_is_replaced_through_the_browser() {
     assert_eq!(first[0]["url"], link(0));
     assert_eq!(first[0]["size"], size);
     let failed = core.item(&id).unwrap();
+    assert_eq!(failed.status, Status::Queued, "it waits, it hasn't failed");
+    assert_eq!(failed.link_step, Some(2), "the browser has the question");
     assert!(
         failed.downloaded > 0 && failed.resume.is_some(),
         "{failed:?}"
@@ -2698,6 +2700,7 @@ async fn a_link_that_stops_working_is_replaced_through_the_browser() {
         _ => None,
     })
     .await;
+    assert_eq!((failed.status, failed.link_step), (Status::Failed, None));
     let error = failed.error.unwrap();
     assert!(
         error.contains("expired") && error.contains("no video started"),

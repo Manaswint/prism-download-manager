@@ -1700,5 +1700,10 @@
   "A proxy just for some sites": "Прокси только для некоторых сайтов",
   "List them in Settings › Proxy; everything else connects directly.": "Укажите их здесь: Настройки › Прокси. Всё остальное подключается напрямую.",
   "A tidier list": "Более аккуратный список",
-  "Finished downloads can leave the list right away, in Settings › General.": "Завершённые загрузки могут сразу исчезать из списка: Настройки › Основные."
+  "Finished downloads can leave the list right away, in Settings › General.": "Завершённые загрузки могут сразу исчезать из списка: Настройки › Основные.",
+  "Getting a new link": "Получение новой ссылки",
+  "Step 1 of 3: Asking your browser": "Шаг 1 из 3: запрос к браузеру",
+  "Step 2 of 3: Your browser opens the video's page": "Шаг 2 из 3: браузер открывает страницу видео",
+  "Step 3 of 3: Going on with the new link": "Шаг 3 из 3: продолжение с новой ссылкой",
+  "What is already downloaded is kept.": "Уже загруженное сохраняется."
 }

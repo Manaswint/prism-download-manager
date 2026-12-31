@@ -1628,5 +1628,10 @@
   "A proxy just for some sites": "Proxy chỉ cho một số trang",
   "List them in Settings › Proxy; everything else connects directly.": "Liệt kê chúng trong Cài đặt › Proxy; mọi thứ khác kết nối trực tiếp.",
   "A tidier list": "Danh sách gọn gàng hơn",
-  "Finished downloads can leave the list right away, in Settings › General.": "Mục tải xong có thể rời danh sách ngay, trong Cài đặt › Chung."
+  "Finished downloads can leave the list right away, in Settings › General.": "Mục tải xong có thể rời danh sách ngay, trong Cài đặt › Chung.",
+  "Getting a new link": "Đang lấy liên kết mới",
+  "Step 1 of 3: Asking your browser": "Bước 1/3: Đang hỏi trình duyệt của bạn",
+  "Step 2 of 3: Your browser opens the video's page": "Bước 2/3: Trình duyệt mở trang của video",
+  "Step 3 of 3: Going on with the new link": "Bước 3/3: Tiếp tục với liên kết mới",
+  "What is already downloaded is kept.": "Phần đã tải được giữ lại."
 }

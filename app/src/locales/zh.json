@@ -1628,5 +1628,10 @@
   "A proxy just for some sites": "仅对部分网站使用代理",
   "List them in Settings › Proxy; everything else connects directly.": "在“设置 › 代理”中列出这些网站；其他内容直接连接。",
   "A tidier list": "更整洁的列表",
-  "Finished downloads can leave the list right away, in Settings › General.": "完成的下载可以立即从列表中移除，在“设置 › 常规”中设置。"
+  "Finished downloads can leave the list right away, in Settings › General.": "完成的下载可以立即从列表中移除，在“设置 › 常规”中设置。",
+  "Getting a new link": "正在获取新链接",
+  "Step 1 of 3: Asking your browser": "第 1 步（共 3 步）：正在询问浏览器",
+  "Step 2 of 3: Your browser opens the video's page": "第 2 步（共 3 步）：浏览器正在打开视频页面",
+  "Step 3 of 3: Going on with the new link": "第 3 步（共 3 步）：使用新链接继续",
+  "What is already downloaded is kept.": "已下载的内容会保留。"
 }

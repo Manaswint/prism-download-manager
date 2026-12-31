@@ -1676,5 +1676,10 @@
   "A proxy just for some sites": "Um proxy só para alguns sites",
   "List them in Settings › Proxy; everything else connects directly.": "Liste-os em Configurações › Proxy; todo o resto se conecta diretamente.",
   "A tidier list": "Uma lista mais organizada",
-  "Finished downloads can leave the list right away, in Settings › General.": "Downloads concluídos podem sair da lista imediatamente, em Configurações › Geral."
+  "Finished downloads can leave the list right away, in Settings › General.": "Downloads concluídos podem sair da lista imediatamente, em Configurações › Geral.",
+  "Getting a new link": "Obtendo um novo link",
+  "Step 1 of 3: Asking your browser": "Etapa 1 de 3: Consultando o navegador",
+  "Step 2 of 3: Your browser opens the video's page": "Etapa 2 de 3: O navegador abre a página do vídeo",
+  "Step 3 of 3: Going on with the new link": "Etapa 3 de 3: Continuando com o novo link",
+  "What is already downloaded is kept.": "O que já foi baixado é mantido."
 }

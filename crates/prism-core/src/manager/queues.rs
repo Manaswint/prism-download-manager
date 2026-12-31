@@ -328,6 +328,7 @@ impl Core {
         if self.allowance_spent() {
             return;
         }
+        let asking = self.waiting_for_links();
         let to_start: Vec<String> = {
             let st = self.0.state.lock();
             let mut out = Vec::new();
@@ -351,6 +352,7 @@ impl Core {
                         i.queue_id.as_deref() == Some(&q.id)
                             && i.status == Status::Queued
                             && !i.trashed
+                            && !asking.contains(&i.id)
                     })
                     .collect();
                 waiting.sort_by_key(|i| i.position);
@@ -365,6 +367,7 @@ impl Core {
                     i.status == Status::Queued
                         && !i.trashed
                         && !st.jobs.contains_key(&i.id)
+                        && !asking.contains(&i.id)
                         && !i
                             .queue_id
                             .as_deref()
