@@ -39,7 +39,7 @@ async function askPlayer(media: MediaItem): Promise<MediaItem | undefined> {
 const same = (m: MediaItem, wanted: MediaItem) => m.streamKind === wanted.streamKind && m.streamKind !== 'direct' ? true : m.streamKind === 'direct' && wanted.streamKind === 'direct' && m.mime?.toLowerCase() === wanted.mime?.toLowerCase() && (!wanted.size || !m.size || m.size === wanted.size);
 
 /** What the site has at one of the player's own addresses; undefined when it isn't such a video. */
-async function look(playing: MediaItem, source: ElementSource, signal: AbortSignal): Promise<MediaItem | undefined> {
+export async function look(playing: MediaItem, source: Pick<ElementSource, 'url' | 'quality'>, signal: AbortSignal): Promise<MediaItem | undefined> {
   try {
     const r = await fetch(source.url, { credentials: 'include', cache: 'no-store', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
     void r.body?.cancel().catch(() => {});
@@ -47,7 +47,7 @@ async function look(playing: MediaItem, source: ElementSource, signal: AbortSign
     const size = totalSize(r.status, r.headers.get('content-length') ?? undefined, r.headers.get('content-range') ?? undefined);
     if (!r.ok || !r.url.startsWith('https:') || !mime?.startsWith('video/')) return undefined;
     const { size: _, ...rest } = playing;
-    return { ...rest, url: r.url, key: mediaKey(r.url), mime, ts: Date.now(), quality: source.quality!, ...(size ? { size } : {}), ...(r.url !== source.url ? { originalUrl: source.url } : {}) };
+    return { ...rest, url: r.url, key: mediaKey(r.url), mime, ts: Date.now(), ...(source.quality ? { quality: source.quality } : {}), ...(size ? { size } : {}), ...(r.url !== source.url ? { originalUrl: source.url } : {}) };
   } catch {
     return undefined;
   }

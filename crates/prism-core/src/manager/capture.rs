@@ -1984,6 +1984,7 @@ impl Core {
                             .await
                     }
                     Some("sync") => self.browser_syncs(&msg),
+                    Some("link") => self.new_link(&msg),
                     // After the last block: whether the file was saved and plays.
                     Some("result") => match self.browser_item(&sid) {
                         Some(i) if i.status == Status::Completed => {

@@ -2582,3 +2582,118 @@ async fn the_limiter_starts_off_when_asked() {
         core.shutdown().await;
     }
 }
+
+/// A video from a page, whose signed link lasts `ttl` ms; the page's address is the item's.
+async fn signed_video(core: &Core, url: String) -> String {
+    let n = NewItem {
+        url,
+        file_name: Some("Film.mp4".into()),
+        media: Some(prism_core::model::MediaInfo {
+            page_url: Some("https://site.example/videos/7/film/".into()),
+            quality: Some("1080p".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    core.add_items(vec![n], StartMode::Now).unwrap()[0]
+        .id
+        .clone()
+}
+
+async fn wanted_links(core: &Core) -> Vec<serde_json::Value> {
+    let sync = serde_json::json!({"type": "browserMedia", "action": "sync", "sessions": [], "links": true});
+    for _ in 0..600 {
+        let r = core.handle(sync.clone()).await;
+        let links = r["links"].as_array().unwrap().clone();
+        if !links.is_empty() {
+            return links;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no new link was asked for");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_that_stops_working_is_replaced_through_the_browser() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    // Not a real video.
+    core.update_settings(&serde_json::json!({"video": {"checkPlayback": false}}))
+        .unwrap();
+    let size = 96u64 << 20;
+    // Refuses everything new after 1.2 s, as video sites do after an hour.
+    let link = |n: u32| {
+        server.url(&format!(
+            "/expiring/film{n}.mp4?size={size}&seed=70&throttle=2M&ttl_ms=1200&ttl_status=403"
+        ))
+    };
+    let mut rx = core.subscribe();
+    let id = signed_video(&core, link(0)).await;
+    let first = wanted_links(&core).await;
+    assert_eq!(first[0]["id"], id.as_str());
+    assert_eq!(first[0]["page"], "https://site.example/videos/7/film/");
+    assert_eq!(first[0]["url"], link(0));
+    assert_eq!(first[0]["size"], size);
+    let failed = core.item(&id).unwrap();
+    assert!(
+        failed.downloaded > 0 && failed.resume.is_some(),
+        "{failed:?}"
+    );
+
+    // Prism is closed before the browser answers: it asks again, and still has what was there.
+    core.update_settings(&serde_json::json!({"downloads": {"continueOnStart": true}}))
+        .unwrap();
+    core.shutdown().await;
+    drop(core);
+    let core = core_in(tmp.path()).await;
+    let mut kept = core.item(&id).unwrap().downloaded;
+    assert_eq!(kept, failed.downloaded);
+    drop(rx);
+    rx = core.subscribe();
+
+    // Each new link lasts as short; every one brings it further.
+    let answer = |url: Option<String>| serde_json::json!({"type": "browserMedia", "action": "link", "downloadId": id, "url": url, "cookies": "a=1", "userAgent": "Browser"});
+    let mut n = 0;
+    loop {
+        let asked = tokio::select! {
+            l = wanted_links(&core) => l,
+            _ = wait_completed(&mut rx, &id) => break,
+        };
+        assert_eq!(asked.len(), 1);
+        if n > 0 {
+            let now = core.item(&id).unwrap().downloaded;
+            assert!(now > kept, "link {n} brought nothing: {now}");
+            kept = now;
+        }
+        n += 1;
+        let r = core.handle(answer(Some(link(n)))).await;
+        assert_eq!(r["ok"], true, "{r}");
+        // Told once.
+        assert_eq!(core.handle(answer(Some(link(n)))).await["ok"], false);
+    }
+    assert!(n >= 1);
+    let path = core.item(&id).unwrap().path();
+    assert_eq!(sha256_file(&path), expected_sha256(70, size));
+    let log = server.stats().requests;
+    assert!(
+        log.iter()
+            .all(|r| !r.uri.contains("film1.mp4") || r.range.as_deref() != Some("bytes=0-"))
+    );
+
+    // The page has none: it failed for good, in the usual words.
+    let mut rx = core.subscribe();
+    let id = signed_video(&core, link(90)).await;
+    wanted_links(&core).await;
+    let r = core
+        .handle(serde_json::json!({"type": "browserMedia", "action": "link", "downloadId": id}))
+        .await;
+    assert_eq!(r["ok"], true);
+    let failed = wait_event(&mut rx, 10, |ev| match ev {
+        CoreEvent::Failed(item) if item.id == id => Some(item.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(failed.error.unwrap().contains("expired"));
+    core.shutdown().await;
+}

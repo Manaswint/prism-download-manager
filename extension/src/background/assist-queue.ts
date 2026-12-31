@@ -13,6 +13,7 @@ import { Interrupted, PAUSE, type Resume, assist, dropSession, eligible, resumeA
 import { type StreamChoice, assistStream, resumeStream } from './assist-stream';
 import { alertDone, alertFailed } from './alerts';
 import { freshMedia, preferredMedia } from './fresh';
+import { renewLinks } from './renew';
 import { fileSavedAt, rememberFile, rememberPage, rememberSent, routeFor } from './memory';
 import { QUALITY_KEY, normalizeQuality } from '../shared/quality';
 import { native } from './native';
@@ -327,8 +328,8 @@ let away = false;
 /** Paused here, started again in Prism: goes on. */
 async function syncWithApp(): Promise<void> {
   const held = jobs.filter((j) => j.resume && j.state !== 'running' && j.state !== 'checking');
-  if (!held.length) return;
-  const wanted = await wantedByApp(held.map((j) => j.resume!.session)).catch((): string[] => []);
+  const { wanted, links } = await wantedByApp(held.map((j) => j.resume!.session)).catch(() => ({ wanted: [] as string[], links: [] }));
+  if (links.length) void renewLinks(links);
   for (const j of held) if (wanted.includes(j.resume?.session ?? '')) await goOnNow(j).catch(() => {});
 }
 

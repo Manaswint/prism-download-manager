@@ -1,6 +1,7 @@
 import { native } from './native';
 import { NativeError } from '../shared/correlator';
 import type { MediaItem } from '../shared/media';
+import type { LinkWanted } from '../shared/protocol';
 import { isExcluded, locksAccount } from '../shared/rules';
 
 const allowed = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/webm', 'audio/flac', 'audio/wav']);
@@ -188,10 +189,10 @@ type Action = 'ready' | 'finish' | 'data' | 'abort' | 'result' | 'pause';
 const ask = (action: Action, session: string, offset?: number, data?: string) =>
   native.request({ type: 'browserMedia', action, session, offset, data }, { timeoutMs: 18000, noLaunch: true });
 
-/** Which of these paused downloads were started again in Prism. */
-export async function wantedByApp(sessions: string[]): Promise<string[]> {
-  const r = await native.request({ type: 'browserMedia', action: 'sync', sessions }, { timeoutMs: 4000, noLaunch: true });
-  return Array.isArray(r.wanted) ? r.wanted : [];
+/** Which of these paused downloads were started again in Prism, and which of its own need a new link. */
+export async function wantedByApp(sessions: string[]): Promise<{ wanted: string[]; links: LinkWanted[] }> {
+  const r = await native.request({ type: 'browserMedia', action: 'sync', sessions, links: true }, { timeoutMs: 4000, noLaunch: true });
+  return { wanted: Array.isArray(r.wanted) ? r.wanted : [], links: Array.isArray(r.links) ? r.links : [] };
 }
 
 /** Why Prism takes no more blocks: paused there, or closed. Undefined for any other trouble. */

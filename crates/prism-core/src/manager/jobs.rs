@@ -144,7 +144,13 @@ impl Job {
                 Progress {
                     id: item.id.clone(),
                     status,
-                    downloaded: s.downloaded,
+                    // Nothing is counted before the server answers: what was there is still there.
+                    downloaded: match s.state {
+                        DownloadState::Probing if s.downloaded == 0 && item.resume.is_some() => {
+                            item.downloaded
+                        }
+                        _ => s.downloaded,
+                    },
                     size: s.total.or(item.size),
                     speed: s.speed,
                     eta_secs: s.eta.map(|d| d.as_secs()),

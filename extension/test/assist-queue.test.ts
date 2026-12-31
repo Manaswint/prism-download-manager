@@ -67,7 +67,7 @@ const local = {
 const alerts: Array<{ id: string; title: string; message: string }> = [];
 vi.stubGlobal('chrome', {
   notifications: { create: async (id: string, o: { title: string; message: string }) => void alerts.push({ id, title: o.title, message: o.message }) },
-  runtime: { id: 'prism', getURL: (s: string) => s, onMessage: event },
+  runtime: { id: 'prism', getURL: (s: string) => s, getManifest: () => ({ version: '0' }), onMessage: event },
   i18n: { getMessage: (k: string) => k, getUILanguage: () => 'en' },
   storage: { local, onChanged: { addListener: (cb: never) => change.push(cb) } },
   tabs: { query: async () => [], sendMessage: async () => undefined, onRemoved: event },

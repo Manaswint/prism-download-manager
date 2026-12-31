@@ -43,16 +43,23 @@ let slow = 0;
 /** Milliseconds between blocks of 64 KB, and where each such answer began. */
 let throttle = 0;
 const ranges = [];
+/** Signed links given, and up to which of them they stopped working. */
+let signed = 0;
+let expired = 0;
 const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: readFileSync(join(tmp, 'cert.pem')) }, async (req, res) => {
   const path = new URL(req.url, SITE).pathname;
   const html = (body, title = 'A Walk in the Hills') => res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'visitor=1; Secure; SameSite=None; Path=/' }).end(`<!doctype html><title>${title}</title>${body}`);
   hits.push(path);
   // Only browsers send these; the app is turned away as such sites do.
-  if (!req.headers['sec-fetch-mode'] && !path.startsWith('/open/')) return res.writeHead(403, { 'Content-Type': 'text/html' }).end('no');
+  if (!req.headers['sec-fetch-mode'] && !/^\/(?:open|signed)\//.test(path)) return res.writeHead(403, { 'Content-Type': 'text/html' }).end('no');
   if (path === '/stream/') return html('<video id="v" width="640" height="360" muted></video><script>fetch("/hls/master.m3u8").then(r=>r.text())</script>');
   if (path.startsWith('/w/')) return html(`<video id="v" width="640" height="360" muted preload="metadata"><source src="/v/360.webm?${path}" type="video/webm" label="360p"><source src="/v/720.webm?${path}" type="video/webm" label="720p"></video>`, `Film ${path.split('/')[2]}`);
   if (path === '/list/') return html(['1', '2', '3'].map((n) => `<a href="/w/${n}/"><img width="220" height="124" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>`).join(' '), 'List');
-  const file = path.startsWith('/hls/') ? join(tmp, path) : /^\/(?:v|open)\//.test(path) ? join(tmp, path.split('/')[2]) : undefined;
+  // Links that stop working: each page view gives a new one.
+  if (path === '/later/') return html(`<video id="v" width="640" height="360" muted><source src="/signed/${++signed}/720.webm" type="video/webm" label="720p"></video>`, 'A Late One');
+  const [, sig, name] = /^\/signed\/(\d+)\/(.+)$/.exec(path) ?? [];
+  if (sig && Number(sig) <= expired) return res.writeHead(403, { 'Content-Type': 'text/html' }).end('expired');
+  const file = sig ? join(tmp, name) : path.startsWith('/hls/') ? join(tmp, path) : /^\/(?:v|open)\//.test(path) ? join(tmp, path.split('/')[2]) : undefined;
   if (!file) return res.writeHead(404).end();
   if (path.startsWith('/hls/') && (!req.headers.referer?.startsWith(SITE) || !req.headers.cookie?.includes('visitor=1'))) {
     refused.push(`${path} referer=${req.headers.referer} cookie=${req.headers.cookie}`);
@@ -68,6 +75,7 @@ const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: rea
   if (!throttle || (req.headers['sec-fetch-dest'] === 'video')) return res.end(body.subarray(from, to + 1));
   ranges.push(`${req.headers.range ?? 'all'}`);
   for (let at = from; at <= to && !res.destroyed; at += 64_000) {
+    if (sig && Number(sig) <= expired) return res.destroy();
     res.write(body.subarray(at, Math.min(at + 64_000, to + 1)));
     await sleep(throttle);
   }
@@ -274,12 +282,37 @@ try {
     await until(async () => (await ask({ type: 'freeSpace' })).ok, 'the app again');
   };
   const same = (f, g) => readFileSync(f).equals(readFileSync(g));
+  await step('a link that stops working is replaced by itself', async () => {
+    const before = files();
+    // Not known yet as a site that only answers browsers.
+    await sw.evaluate(() => chrome.storage.local.remove('prism.routes'));
+    await page.goto(`${SITE}/later/`);
+    const popup = await popupFor(`${SITE}/later`);
+    throttle = 600;
+    ranges.length = 0;
+    await popup.locator('[data-act=media]').first().click();
+    await until(() => ranges.length > 3, 'the download');
+    await sleep(3000);
+    await page.goto('about:blank');
+    expired = signed;
+    const asked = ranges.length;
+    await until(() => signed > expired, 'the page to be opened again', 60000);
+    await until(() => ranges.length > asked, 'it to go on', 40000);
+    throttle = 0;
+    await until(() => files().length === before.length + 1, 'the file', 40000);
+    const from = ranges.slice(asked);
+    assert.ok(same(files().find((x) => !before.includes(x)), join(tmp, '720.webm')), 'the file differs');
+    assert.ok(!from.includes('bytes=0-'), 'from the start');
+    return `answers began at ${from}`;
+  });
   for (const [how, stop] of [['was closed', quit], ['crashed', gone]]) {
     await step(`a download Prism makes goes on after Prism ${how}`, async () => {
+      // The same file twice would open Prism's question about that.
+      const film = stop === quit ? '720.webm' : '360.webm';
       throttle = 600;
       ranges.length = 0;
       const before = files();
-      const r = await ask({ type: 'download', url: `${SITE}/open/720.webm`, filename: 'Open.webm', source: 'contextMenu', userAgent: 'x', incognito: false, cookies: '' });
+      const r = await ask({ type: 'download', url: `${SITE}/open/${film}`, filename: `${film}`, source: 'contextMenu', userAgent: 'x', incognito: false, cookies: '' });
       await sleep(3000);
       assert.equal(files().length, before.length, 'through before Prism was closed');
       const asked = ranges.length;
@@ -289,7 +322,7 @@ try {
       throttle = 0;
       await until(() => files().length === before.length + 1, 'the file', 40000);
       const f = files().find((x) => !before.includes(x));
-      assert.ok(same(f, join(tmp, '720.webm')), 'the file differs');
+      assert.ok(same(f, join(tmp, film)), 'the file differs');
       assert.ok(!from.includes('bytes=0-'), 'from the start');
       return `answers began at ${from}`;
     });

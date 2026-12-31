@@ -308,7 +308,12 @@ impl Core {
             .collect();
         // Told once: from here on it is the browser's, also when others come first there.
         wanted.iter().for_each(|s| bridge::unwant(s));
-        json!({"ok": true, "wanted": wanted})
+        let mut reply = json!({"ok": true, "wanted": wanted});
+        // Asked by an extension that knows how to get them.
+        if msg.get("links").and_then(Value::as_bool) == Some(true) {
+            reply["links"] = json!(self.links_wanted());
+        }
+        reply
     }
 
     /// The browser was closed: the download doesn't run, so it isn't shown as running, and holds

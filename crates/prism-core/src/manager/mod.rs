@@ -12,6 +12,7 @@ mod control;
 mod extract;
 mod extras;
 mod follow;
+mod fresh_links;
 mod grab;
 mod jobs;
 mod peek;
@@ -240,6 +241,9 @@ impl Core {
                 }
                 db.upsert_download(&item)?;
             }
+            if item.status == Status::Failed {
+                count_kept(&mut item);
+            }
             if extract::interrupted(&mut item) {
                 db.upsert_download(&item)?;
             }
@@ -357,6 +361,7 @@ impl Core {
         // Closed with downloads running and "Continue downloads when Prism starts" on (#213).
         if core.settings().downloads.continue_on_start {
             core.continue_items(interrupted);
+            core.ask_for_links_again();
         }
         // HLS/DASH need ffmpeg to join video and audio: find it now, not only after an update.
         let c = core.clone();
@@ -1564,6 +1569,7 @@ impl Core {
                 });
             }
             jobs::JobResult::Cancelled => self.note_ended(false),
+            jobs::JobResult::Failed { .. } if self.asks_for_link(&id) => self.note_ended(false),
             jobs::JobResult::Failed { .. } => {
                 let item = self.with_item(&id, |i| i.clone());
                 if let Some(item) = item {
@@ -1925,7 +1931,19 @@ fn note_end(i: &mut DownloadItem, result: &jobs::JobResult) {
                 i.resume = resume.clone();
             }
             i.resumable = resumable.or(i.resumable);
+            count_kept(i);
         }
+    }
+}
+
+/// A server that refuses the first request of a resumed download leaves its count at zero, while
+/// the partial file still has everything.
+fn count_kept(i: &mut DownloadItem) {
+    if i.downloaded == 0
+        && let Some(state) = i.resume.clone()
+        && let Ok(state) = serde_json::from_value::<prism_engine::ResumeState>(state)
+    {
+        i.downloaded = state.downloaded();
     }
 }
 

@@ -21,6 +21,8 @@ pub(crate) struct Extras {
     outcomes: Mutex<Outcomes>,
     pub upgrades: Mutex<Vec<super::upgrade::Awaited>>,
     pub follows: Mutex<super::follow::Follows>,
+    /// Downloads whose link stopped working.
+    pub links: Mutex<HashMap<String, super::fresh_links::Ask>>,
 }
 
 /// What was downloaded in the running hour.

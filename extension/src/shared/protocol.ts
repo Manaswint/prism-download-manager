@@ -282,11 +282,13 @@ export interface HostPingReply extends OkReply {
 }
 
 export type AppRequest =
-  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish' | 'result' | 'pause' | 'resume' | 'sync'; sessions?: string[]; replaces?: string; session?: string; resumable?: boolean; unattended?: boolean; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
+  | { type: 'browserMedia'; action: 'begin' | 'data' | 'ready' | 'abort' | 'finish' | 'result' | 'pause' | 'resume' | 'sync'; sessions?: string[]; links?: boolean; replaces?: string; session?: string; resumable?: boolean; unattended?: boolean; title?: string; pageUrl?: string; mime?: string; size?: number; offset?: number; data?: string }
   /** A stream (HLS, DASH) whose requests the browser makes for Prism. */
   | { type: 'browserMedia'; action: 'stream'; url: string; kind: StreamKind; title: string; pageUrl: string; quality?: string; variantIndex?: number; maxHeight?: number; unattended?: boolean; replaces?: string }
   | { type: 'browserMedia'; action: 'work'; session: string }
   | { type: 'browserMedia'; action: 'answer'; session: string; n: number; status?: number; url?: string; contentRange?: string; length?: number; data?: string; end?: boolean; error?: string }
+  /** A new link for a download whose own stopped working; without `url`: the page gave none. */
+  | { type: 'browserMedia'; action: 'link'; downloadId: string; url?: string; cookies?: string; userAgent?: string }
   /** A video in the browser waits for its data: Prism makes room. */
   | { type: 'buffering' }
   /** Which of these pages' videos Prism has. */
@@ -305,6 +307,17 @@ export type AppRequest =
   | StatusRequest
   | OpenRequest
   | { type: 'hostPing' };
+
+/** A download in Prism whose link stopped working. */
+export interface LinkWanted {
+  id: string;
+  /** The page its video is on. */
+  page: string;
+  /** The old link. */
+  url: string;
+  size?: number | null;
+  quality?: string | null;
+}
 
 /** One request Prism wants made for a stream. */
 export interface StreamWork {
@@ -331,7 +344,7 @@ export interface ReplyMap {
   freeSpace: OkReply & { free?: number | null };
   outcomes: OkReply & { last?: number; outcomes?: Outcome[] };
   retry: OkReply;
-  browserMedia: OkReply & { session?: string; ready?: boolean; offset?: number; resumable?: boolean; state?: 'working' | 'saved' | 'failed' | 'paused' | 'gone'; wanted?: string[] | boolean; work?: StreamWork[]; downloaded?: number; size?: number | null; damaged?: boolean; repair?: boolean; error?: string };
+  browserMedia: OkReply & { session?: string; ready?: boolean; offset?: number; resumable?: boolean; state?: 'working' | 'saved' | 'failed' | 'paused' | 'gone'; wanted?: string[] | boolean; links?: LinkWanted[]; work?: StreamWork[]; downloaded?: number; size?: number | null; damaged?: boolean; repair?: boolean; error?: string };
   subtitles: OkReply;
   hello: HelloReply;
   download: DownloadReply;
