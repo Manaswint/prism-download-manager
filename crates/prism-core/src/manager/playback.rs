@@ -1,6 +1,6 @@
 //! Whether a finished video plays: it is opened, and its start and its end are decoded.
-use super::{Core, ItemKind};
-use crate::settings::Video;
+use super::{Core, ItemKind, jobs};
+use crate::{model::Status, settings::Video};
 use std::{
     path::Path,
     process::{Output, Stdio},
@@ -161,11 +161,52 @@ impl Core {
         tracing::warn!("finished video {id} doesn't play: {what}");
         Some(format!("The video is damaged: {what}. Download it again."))
     }
+
+    /// Downloads a damaged video again, once: `false` leaves it to be marked as failed. The copy
+    /// that is there goes only when the server still gives the file.
+    pub(super) async fn refetch_damaged(&self, id: &str, serial: u64) -> bool {
+        const DONE: &str = "refetched";
+        let settings = self.settings();
+        let Some(item) = self.item(id) else {
+            return false;
+        };
+        if !settings.video.refetch_damaged
+            || !matches!(item.kind, ItemKind::Http | ItemKind::Ftp)
+            || item.request.as_ref().is_none_or(|r| r.get(DONE).is_some())
+        {
+            return false;
+        }
+        let Ok(req) = jobs::build_request(&item, &settings) else {
+            return false;
+        };
+        let there = tokio::time::timeout(Duration::from_secs(20), self.0.engine.probe(&req)).await;
+        if !matches!(there, Ok(Ok(_))) {
+            tracing::info!("damaged video {id} isn't there any more");
+            return false;
+        }
+        // Deleted, paused or started again by hand while the server was asked.
+        if self.started_again(id, serial)
+            || self
+                .item(id)
+                .is_none_or(|i| i.trashed || i.status != Status::Processing)
+        {
+            return false;
+        }
+        self.with_item(id, |i| {
+            if let Some(r) = i.request.as_mut().and_then(|r| r.as_object_mut()) {
+                r.insert(DONE.into(), true.into());
+            }
+        });
+        tracing::info!("downloading damaged video {id} again");
+        self.redownload(id).is_ok()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{CoreOptions, NewItem, StartMode};
     use super::*;
+    use prism_testserver::{ServerConfig, TestServer};
 
     #[tokio::test]
     async fn only_broken_videos_are_reported() {
@@ -204,6 +245,89 @@ mod tests {
             std::fs::write(&path, b"<html>not a video</html>".repeat(500)).unwrap();
             assert!(check().await.is_some(), "{name}");
         }
+    }
+
+    /// The first copy is broken. The second is whole, broken too, or not there any more.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_damaged_video_is_downloaded_again_once() {
+        let Ok(ffmpeg) = which("ffmpeg") else {
+            eprintln!("skipped: no FFmpeg");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let film = tmp.path().join("film.mp4");
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=s=320x180:r=15:d=20", "-c:v", "mpeg4"])
+            .args(["-b:v", "800k", "-movflags", "+faststart"])
+            .arg(&film)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let whole = std::fs::read(&film).unwrap();
+        let cut = whole[..whole.len() * 2 / 3].to_vec();
+
+        let server = TestServer::start(ServerConfig::default()).await.unwrap();
+        let core = Core::start(CoreOptions {
+            data_dir: tmp.path().join("data"),
+            ipc: false,
+            clipboard: false,
+        })
+        .await
+        .unwrap();
+        core.update_settings(&serde_json::json!({
+            "downloads": {"defaultDir": tmp.path().join("dl"), "useCategoryFolders": false},
+            "antivirus": {"enabled": false},
+        }))
+        .unwrap();
+        let add = |name: &str| {
+            let new = NewItem {
+                url: server.url(&format!("/blob/{name}?ranges=1")),
+                ..Default::default()
+            };
+            core.add_items(vec![new], StartMode::Now).unwrap()[0]
+                .id
+                .clone()
+        };
+        let ended = async |id: &str| {
+            for _ in 0..600 {
+                let item = core.item(id).unwrap();
+                if matches!(item.status, Status::Completed | Status::Failed) {
+                    return item;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("it never ended: {:?}", core.item(id));
+        };
+
+        server.put_blob("again.mp4", cut.clone(), "video/mp4");
+        let id = add("again.mp4");
+        // Whole from the moment the broken copy is finished.
+        for _ in 0..2000 {
+            if core.item(&id).unwrap().status == Status::Processing {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        server.put_blob("again.mp4", whole.clone(), "video/mp4");
+        let item = ended(&id).await;
+        assert_eq!(item.status, Status::Completed, "{:?}", item.error);
+        assert!(std::fs::read(item.path()).unwrap() == whole);
+
+        server.put_blob("broken.mp4", cut.clone(), "video/mp4");
+        let item = ended(&add("broken.mp4")).await;
+        assert_eq!(item.status, Status::Failed);
+        assert!(item.error.unwrap().starts_with("The video is damaged"));
+
+        // With the switch off nothing is asked for again, and the copy stays.
+        core.update_settings(&serde_json::json!({"video": {"refetchDamaged": false}}))
+            .unwrap();
+        server.put_blob("off.mp4", cut.clone(), "video/mp4");
+        let item = ended(&add("off.mp4")).await;
+        assert_eq!(item.status, Status::Failed);
+        assert!(std::fs::read(item.path()).unwrap() == cut);
+        assert!(item.request.unwrap().get("refetched").is_none());
+        core.shutdown().await;
     }
 
     fn which(tool: &str) -> Result<std::path::PathBuf, ()> {

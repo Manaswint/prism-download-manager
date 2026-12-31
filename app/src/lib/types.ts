@@ -421,6 +421,8 @@ export interface Settings {
     removeAfterRemux?: boolean;
     /** A finished video that can't be played counts as failed. */
     checkPlayback?: boolean;
+    /** ...and is downloaded again by itself, once. */
+    refetchDamaged?: boolean;
     audioFormat: string;
     embedSubtitles: boolean;
     /** Also keep the subtitles as files next to the video (#108). */

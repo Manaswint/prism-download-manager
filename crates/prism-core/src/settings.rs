@@ -878,6 +878,8 @@ pub struct Video {
     pub remove_after_remux: bool,
     /// A finished video that can't be played counts as failed.
     pub check_playback: bool,
+    /// ...and is downloaded again by itself, once, if the server still has it.
+    pub refetch_damaged: bool,
     pub audio_format: String,
     pub embed_subtitles: bool,
     /// Also keep the subtitles as files next to the video (`.srt`/`.vtt`, #108).
@@ -915,6 +917,7 @@ impl Default for Video {
             remux_to_mp4: false,
             remove_after_remux: false,
             check_playback: true,
+            refetch_damaged: true,
             audio_format: "m4a".into(),
             embed_subtitles: false,
             write_subtitles: false,

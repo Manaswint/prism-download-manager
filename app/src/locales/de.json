@@ -729,6 +729,8 @@
   "Permanently delete the original after verifying the MP4": "Original nach Prüfung der MP4-Datei endgültig löschen",
   "Check that finished videos play": "Prüfen, ob fertige Videos abspielbar sind",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Ein beschädigtes Video wird als fehlgeschlagen markiert, damit Sie es erneut herunterladen können. Benötigt FFmpeg und FFprobe.",
+  "Download a damaged video again by itself": "Ein beschädigtes Video automatisch erneut herunterladen",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Einmal, wenn die Website es noch anbietet. Sonst wird es als fehlgeschlagen markiert.",
   "Container": "Container",
   "Audio format": "Audioformat",
   "Embed subtitles": "Untertitel einbetten",

@@ -755,6 +755,8 @@
   "Permanently delete the original after verifying the MP4": "Po ověření MP4 trvale odstranit původní soubor",
   "Check that finished videos play": "Kontrolovat, že se dokončená videa přehrají",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Poškozené video se označí jako neúspěšné, abyste ho mohli stáhnout znovu. Vyžaduje FFmpeg a FFprobe.",
+  "Download a damaged video again by itself": "Poškozené video samo stáhnout znovu",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Jednou, pokud ho web ještě nabízí. Jinak se označí jako neúspěšné.",
   "Container": "Kontejner",
   "Audio format": "Formát zvuku",
   "Embed subtitles": "Vložit titulky",

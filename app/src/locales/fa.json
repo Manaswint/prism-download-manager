@@ -734,6 +734,8 @@
   "Permanently delete the original after verifying the MP4": "حذف دائمی فایل اصلی پس از تأیید MP4",
   "Check that finished videos play": "بررسی پخش‌شدن ویدیوهای کامل‌شده",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "ویدیوی خراب ناموفق علامت می‌خورد تا بتوانید دوباره آن را دانلود کنید. به FFmpeg و FFprobe نیاز دارد.",
+  "Download a damaged video again by itself": "دانلود دوبارهٔ خودکار ویدیوی خراب",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "یک بار، اگر سایت هنوز آن را داشته باشد. وگرنه ناموفق علامت می‌خورد.",
   "Container": "قالب فایل",
   "Audio format": "فرمت صدا",
   "Embed subtitles": "تعبیه زیرنویس",

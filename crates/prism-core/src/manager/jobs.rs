@@ -793,7 +793,7 @@ fn limiters_for(core: &Core, item: &DownloadItem) -> Vec<Arc<prism_engine::RateL
         .unwrap_or_default()
 }
 
-fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
+pub(super) fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
     let value = item
         .request
         .clone()

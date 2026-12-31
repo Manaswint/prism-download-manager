@@ -713,6 +713,8 @@
   "Permanently delete the original after verifying the MP4": "MP4 の検証後に元のファイルを完全に削除",
   "Check that finished videos play": "完了した動画が再生できるか確認する",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "破損した動画は失敗として表示され、もう一度ダウンロードできます。FFmpeg と FFprobe が必要です。",
+  "Download a damaged video again by itself": "破損した動画を自動でもう一度ダウンロードする",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "サイトにまだある場合に一度だけ行います。なければ失敗として表示されます。",
   "Container": "コンテナ",
   "Audio format": "音声形式",
   "Embed subtitles": "字幕を埋め込む",

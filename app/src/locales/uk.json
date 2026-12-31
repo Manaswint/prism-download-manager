@@ -755,6 +755,8 @@
   "Permanently delete the original after verifying the MP4": "Остаточно видалити оригінал після перевірки файлу MP4",
   "Check that finished videos play": "Перевіряти, що завершені відео відтворюються",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Пошкоджене відео позначається як невдале, щоб його можна було завантажити знову. Потрібні FFmpeg і FFprobe.",
+  "Download a damaged video again by itself": "Автоматично завантажувати пошкоджене відео знову",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Один раз, якщо воно ще є на сайті. Інакше позначається як невдале.",
   "Container": "Контейнер",
   "Audio format": "Формат звуку",
   "Embed subtitles": "Вбудовувати субтитри",

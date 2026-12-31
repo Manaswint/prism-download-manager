@@ -713,6 +713,8 @@
   "Permanently delete the original after verifying the MP4": "Xóa vĩnh viễn tệp gốc sau khi xác minh MP4",
   "Check that finished videos play": "Kiểm tra video đã tải xong có phát được không",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Video bị hỏng được đánh dấu là thất bại để bạn tải lại. Cần FFmpeg và FFprobe.",
+  "Download a damaged video again by itself": "Tự động tải lại video bị hỏng",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Một lần, nếu trang web vẫn còn video. Nếu không, video được đánh dấu là thất bại.",
   "Container": "Định dạng tệp",
   "Audio format": "Định dạng âm thanh",
   "Embed subtitles": "Nhúng phụ đề",

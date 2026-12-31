@@ -794,6 +794,8 @@
   "Permanently delete the original after verifying the MP4": "حذف الملف الأصلي نهائيًا بعد التحقق من ملف MP4",
   "Check that finished videos play": "التحقق من أن مقاطع الفيديو المكتملة تعمل",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "يُعلَّم المقطع التالف كفاشل لتتمكن من تنزيله مجددًا. يتطلب FFmpeg وFFprobe.",
+  "Download a damaged video again by itself": "تنزيل المقطع التالف مجددًا تلقائيًا",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "مرة واحدة، إذا كان الموقع لا يزال يوفره. وإلا يُعلَّم كفاشل.",
   "Container": "الحاوية",
   "Audio format": "صيغة الصوت",
   "Embed subtitles": "تضمين الترجمات",

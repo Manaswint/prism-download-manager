@@ -1507,6 +1507,9 @@ function Video({ s }: { s: Settings }) {
           <Toggle title={t("Permanently delete the original after verifying the MP4")} value={s.video.removeAfterRemux ?? false} onChange={(v) => save({ video: { removeAfterRemux: v } })} />
         )}
         <Toggle title={t("Check that finished videos play")} hint={t("A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.")} value={s.video.checkPlayback ?? true} onChange={(v) => save({ video: { checkPlayback: v } })} />
+        {(s.video.checkPlayback ?? true) && (
+          <Toggle title={t("Download a damaged video again by itself")} hint={t("Once, if the site still has it. Otherwise it is marked as failed.")} value={s.video.refetchDamaged ?? true} onChange={(v) => save({ video: { refetchDamaged: v } })} />
+        )}
         <Row title={t("Audio format")}>
           <Segmented size="sm" label={t("Audio format")} value={s.video.audioFormat} onChange={(v) => save({ video: { audioFormat: v } })} options={["mp3", "m4a", "opus", "flac"].map((c) => ({ value: c, label: c.toUpperCase() }))} />
         </Row>

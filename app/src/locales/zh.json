@@ -713,6 +713,8 @@
   "Permanently delete the original after verifying the MP4": "验证 MP4 后永久删除原文件",
   "Check that finished videos play": "检查已完成的视频能否播放",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "损坏的视频会标记为失败，方便您重新下载。需要 FFmpeg 和 FFprobe。",
+  "Download a damaged video again by itself": "自动重新下载损坏的视频",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "仅一次，且网站仍提供该视频时。否则标记为失败。",
   "Container": "容器格式",
   "Audio format": "音频格式",
   "Embed subtitles": "嵌入字幕",

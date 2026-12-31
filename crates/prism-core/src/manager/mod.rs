@@ -1436,6 +1436,10 @@ impl Core {
                 // The conversion has checked every packet already.
                 if error.is_none() && converted.is_none() {
                     error = self.check_playback(&id, &path).await;
+                    if error.is_some() && self.refetch_damaged(&id, outcome.serial).await {
+                        self.note_ended(false);
+                        return;
+                    }
                 }
                 if self.started_again(&id, outcome.serial) {
                     return;

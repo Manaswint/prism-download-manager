@@ -719,6 +719,8 @@
   "Permanently delete the original after verifying the MP4": "Hapus berkas asli secara permanen setelah MP4 diverifikasi",
   "Check that finished videos play": "Periksa apakah video yang selesai dapat diputar",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Video yang rusak ditandai gagal agar Anda dapat mengunduhnya lagi. Memerlukan FFmpeg dan FFprobe.",
+  "Download a damaged video again by itself": "Unduh lagi video yang rusak secara otomatis",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Sekali, jika situs masih menyediakannya. Jika tidak, video ditandai gagal.",
   "Container": "Kontainer",
   "Audio format": "Format audio",
   "Embed subtitles": "Sematkan subtitel",

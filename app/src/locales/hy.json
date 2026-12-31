@@ -727,6 +727,8 @@
   "Permanently delete the original after verifying the MP4": "MP4-ը ստուգելուց հետո ընդմիշտ ջնջել բնօրինակը",
   "Check that finished videos play": "Ստուգել, որ ավարտված տեսանյութերը նվագարկվում են",
   "A damaged one is marked as failed, so you can download it again. Requires FFmpeg and FFprobe.": "Վնասված տեսանյութը նշվում է որպես ձախողված, որպեսզի կարողանաք նորից ներբեռնել։ Պահանջում է FFmpeg և FFprobe։",
+  "Download a damaged video again by itself": "Վնասված տեսանյութը ինքնաբերաբար նորից ներբեռնել",
+  "Once, if the site still has it. Otherwise it is marked as failed.": "Մեկ անգամ, եթե կայքը դեռ ունի այն։ Հակառակ դեպքում նշվում է որպես ձախողված։",
   "Container": "Կոնտեյներ",
   "Audio format": "Աուդիո ձեւաչափ",
   "Embed subtitles": "Ներկառուցել ենթագրերը",
