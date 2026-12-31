@@ -4,7 +4,8 @@ use super::{Core, DownloadItem, ItemKind, ItemPatch, Status, browser_downloads};
 use crate::events::CoreEvent;
 use prism_engine::EngineError;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// The extension looks every few seconds while it is connected.
 const PICKED_UP: Duration = Duration::from_secs(45);
@@ -22,8 +23,8 @@ pub(crate) struct Ask {
     tries: u32,
     /// What was there when the link failed: more of it since then means that the new one worked.
     downloaded: u64,
-    /// Which question this is: a timer of an earlier one says nothing about it.
-    since: Instant,
+    /// Which question this is: a timer or a "none" for an earlier one says nothing about it.
+    n: u64,
     /// Whether the browser has it.
     told: bool,
     waiting: bool,
@@ -85,14 +86,15 @@ impl Core {
     }
 
     fn ask_for_link(&self, item: &DownloadItem, tries: u32) {
-        let since = Instant::now();
+        static QUESTIONS: AtomicU64 = AtomicU64::new(1);
+        let n = QUESTIONS.fetch_add(1, Ordering::Relaxed);
         let id = item.id.clone();
         self.0.extras.links.lock().insert(
             id.clone(),
             Ask {
                 tries,
                 downloaded: item.downloaded,
-                since,
+                n,
                 told: false,
                 waiting: true,
             },
@@ -106,7 +108,7 @@ impl Core {
                 let links = core.0.extras.links.lock();
                 links
                     .get(&id)
-                    .is_some_and(|a| a.waiting && a.since == since && a.told == told)
+                    .is_some_and(|a| a.waiting && a.n == n && a.told == told)
             };
             if open(false) {
                 // Still asked: a browser that opens later gets it all the same.
@@ -115,7 +117,7 @@ impl Core {
             }
             tokio::time::sleep(ANSWER).await;
             if open(true) {
-                core.no_new_link(&id);
+                core.no_new_link(&id, "the browser didn't answer");
             }
         });
     }
@@ -133,9 +135,21 @@ impl Core {
         }
     }
 
-    fn no_new_link(&self, id: &str) {
+    fn no_new_link(&self, id: &str, why: &str) {
         self.0.extras.links.lock().remove(id);
-        self.link_failed(id, &EngineError::LinkExpired.user_message());
+        tracing::info!("no new link for {id}: {why}");
+        self.link_failed(
+            id,
+            &format!("The download link has expired, and its web page gave no new one: {why}. Play the video there in the same quality, then press Resume."),
+        );
+    }
+
+    /// Started by hand while it waits: that counts anew.
+    pub(super) fn forget_question(&self, id: &str) {
+        let mut links = self.0.extras.links.lock();
+        if links.get(id).is_some_and(|a| a.waiting) {
+            links.remove(id);
+        }
     }
 
     /// For the extension: the pages it should get a new link from. Each is told once.
@@ -164,8 +178,9 @@ impl Core {
                 if item.error.as_deref() == Some(NO_BROWSER) {
                     self.ask_again(&item);
                 }
+                let n = self.0.extras.links.lock().get(&id)?.n;
                 Some(json!({
-                    "id": id, "page": page_of(&item)?, "url": item.url, "size": item.size,
+                    "id": id, "n": n, "page": page_of(&item)?, "url": item.url, "size": item.size,
                     "quality": item.media.as_ref().and_then(|m| m.quality.clone()),
                 }))
             })
@@ -197,8 +212,10 @@ impl Core {
         };
         {
             let mut links = self.0.extras.links.lock();
+            let n = msg.get("n").and_then(Value::as_u64);
             match links.get_mut(id) {
-                Some(a) if a.waiting && a.told => a.waiting = false,
+                // A link is good whichever question it answers.
+                Some(a) if a.waiting && (s("url").is_some() || n == Some(a.n)) => a.waiting = false,
                 _ => return gone,
             }
         }
@@ -211,7 +228,12 @@ impl Core {
         let url = s("url")
             .filter(|u| url::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https")));
         let Some(url) = url else {
-            self.no_new_link(id);
+            let why: String = s("why")
+                .unwrap_or("it has another file")
+                .chars()
+                .take(200)
+                .collect();
+            self.no_new_link(id, &why);
             return json!({"ok": true});
         };
         let patch = ItemPatch {
@@ -220,7 +242,7 @@ impl Core {
         };
         if let Err(e) = self.update_item(id, patch) {
             tracing::warn!("new link for {id}: {e:#}");
-            self.no_new_link(id);
+            self.no_new_link(id, "Prism couldn't use the new one");
             return gone;
         }
         self.with_item(id, |i| {

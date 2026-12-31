@@ -46,6 +46,7 @@ const ranges = [];
 /** Signed links given, and up to which of them they stopped working. */
 let signed = 0;
 let expired = 0;
+let startsWith = 720;
 const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: readFileSync(join(tmp, 'cert.pem')) }, async (req, res) => {
   const path = new URL(req.url, SITE).pathname;
   const html = (body, title = 'A Walk in the Hills') => res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': 'visitor=1; Secure; SameSite=None; Path=/' }).end(`<!doctype html><title>${title}</title>${body}`);
@@ -55,8 +56,14 @@ const server = createServer({ key: readFileSync(join(tmp, 'key.pem')), cert: rea
   if (path === '/stream/') return html('<video id="v" width="640" height="360" muted></video><script>fetch("/hls/master.m3u8").then(r=>r.text())</script>');
   if (path.startsWith('/w/')) return html(`<video id="v" width="640" height="360" muted preload="metadata"><source src="/v/360.webm?${path}" type="video/webm" label="360p"><source src="/v/720.webm?${path}" type="video/webm" label="720p"></video>`, `Film ${path.split('/')[2]}`);
   if (path === '/list/') return html(['1', '2', '3'].map((n) => `<a href="/w/${n}/"><img width="220" height="124" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>`).join(' '), 'List');
-  // Links that stop working: each page view gives a new one.
-  if (path === '/later/') return html(`<video id="v" width="640" height="360" muted><source src="/signed/${++signed}/720.webm" type="video/webm" label="720p"></video>`, 'A Late One');
+  // Links that stop working. The player's script names every quality and starts with one of them; each address
+  // leads to a newly signed link, for the page only.
+  if (path === '/later/') return html(`<div id="p"></div><script>const t1x = { video_url: '${SITE}/get/360.webm/', video_url_text: '360p', video_alt_url: '${SITE}/get/720.webm/', video_alt_url_text: '720p' };
+    document.getElementById('p').innerHTML = '<video id="v" width="640" height="360" muted src="' + ${startsWith === 720 ? 't1x.video_alt_url' : 't1x.video_url'} + '"></video>'</script>`, 'A Late One');
+  if (path.startsWith('/get/')) {
+    if (req.headers.referer !== `${SITE}/later/`) return res.writeHead(403, { 'Content-Type': 'text/html' }).end('no');
+    return res.writeHead(302, { Location: `/signed/${++signed}/${path.split('/')[2]}`, 'Cache-Control': 'no-store' }).end();
+  }
   const [, sig, name] = /^\/signed\/(\d+)\/(.+)$/.exec(path) ?? [];
   if (sig && Number(sig) <= expired) return res.writeHead(403, { 'Content-Type': 'text/html' }).end('expired');
   const file = sig ? join(tmp, name) : path.startsWith('/hls/') ? join(tmp, path) : /^\/(?:v|open)\//.test(path) ? join(tmp, path.split('/')[2]) : undefined;
@@ -295,14 +302,17 @@ try {
     await sleep(3000);
     await page.goto('about:blank');
     expired = signed;
+    startsWith = 360;
+    const pages = hits.filter((h) => h === '/later/').length;
     const asked = ranges.length;
-    await until(() => signed > expired, 'the page to be opened again', 60000);
+    await until(() => signed > expired, 'the page to be asked again', 60000);
     await until(() => ranges.length > asked, 'it to go on', 40000);
     throttle = 0;
     await until(() => files().length === before.length + 1, 'the file', 40000);
     const from = ranges.slice(asked);
     assert.ok(same(files().find((x) => !before.includes(x)), join(tmp, '720.webm')), 'the file differs');
     assert.ok(!from.includes('bytes=0-'), 'from the start');
+    assert.equal(hits.filter((h) => h === '/later/').length, pages + 1, 'asked more than once');
     return `answers began at ${from}`;
   });
   for (const [how, stop] of [['was closed', quit], ['crashed', gone]]) {

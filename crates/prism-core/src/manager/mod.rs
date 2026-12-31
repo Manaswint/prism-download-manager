@@ -752,6 +752,7 @@ impl Core {
         if self.waits_for_browser(id) {
             return Ok(());
         }
+        self.forget_question(id);
         let item = {
             let mut st = self.0.state.lock();
             // Two callers at once (a click and the queue) must not make two jobs for one file.

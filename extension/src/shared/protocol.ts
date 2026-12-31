@@ -288,7 +288,7 @@ export type AppRequest =
   | { type: 'browserMedia'; action: 'work'; session: string }
   | { type: 'browserMedia'; action: 'answer'; session: string; n: number; status?: number; url?: string; contentRange?: string; length?: number; data?: string; end?: boolean; error?: string }
   /** A new link for a download whose own stopped working; without `url`: the page gave none. */
-  | { type: 'browserMedia'; action: 'link'; downloadId: string; url?: string; cookies?: string; userAgent?: string }
+  | { type: 'browserMedia'; action: 'link'; downloadId: string; n?: number; url?: string; cookies?: string; userAgent?: string; why?: string }
   /** A video in the browser waits for its data: Prism makes room. */
   | { type: 'buffering' }
   /** Which of these pages' videos Prism has. */
@@ -311,6 +311,8 @@ export type AppRequest =
 /** A download in Prism whose link stopped working. */
 export interface LinkWanted {
   id: string;
+  /** Which question it is; the answer names it. */
+  n?: number;
   /** The page its video is on. */
   page: string;
   /** The old link. */

@@ -2684,16 +2684,24 @@ async fn a_link_that_stops_working_is_replaced_through_the_browser() {
     // The page has none: it failed for good, in the usual words.
     let mut rx = core.subscribe();
     let id = signed_video(&core, link(90)).await;
-    wanted_links(&core).await;
-    let r = core
-        .handle(serde_json::json!({"type": "browserMedia", "action": "link", "downloadId": id}))
-        .await;
+    let asked = wanted_links(&core).await[0].clone();
+    // Resumed by hand meanwhile: the answer to the first question isn't one to the second.
+    core.start_items(std::slice::from_ref(&id));
+    let again = wanted_links(&core).await[0].clone();
+    assert_ne!(asked["n"], again["n"]);
+    let none = |n: &serde_json::Value| serde_json::json!({"type": "browserMedia", "action": "link", "downloadId": id, "n": n, "why": "no video started"});
+    assert_eq!(core.handle(none(&asked["n"])).await["ok"], false);
+    let r = core.handle(none(&again["n"])).await;
     assert_eq!(r["ok"], true);
     let failed = wait_event(&mut rx, 10, |ev| match ev {
         CoreEvent::Failed(item) if item.id == id => Some(item.clone()),
         _ => None,
     })
     .await;
-    assert!(failed.error.unwrap().contains("expired"));
+    let error = failed.error.unwrap();
+    assert!(
+        error.contains("expired") && error.contains("no video started"),
+        "{error}"
+    );
     core.shutdown().await;
 }

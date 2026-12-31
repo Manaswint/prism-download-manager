@@ -1,5 +1,6 @@
 import { setCloseGuard } from './close-guard';
 import { watchForBuffering } from './buffering';
+import { pageFiles } from '../shared/page-files';
 import { mainVideo, previews } from './main-video';
 import { pageTitle } from './page-title';
 import { startPicking } from './picker';
@@ -74,6 +75,7 @@ if (!window.__prismContentLoaded) {
     if (msg?.kind === 'pageVideoTitle') { sendResponse(pageTitle()); return false; }
     if (msg?.kind === 'assistGuard') { setCloseGuard(!!(msg as { on?: boolean }).on); return false; }
     if (msg?.kind === 'playingVideo') { sendResponse(button.playingScore()); return false; }
+    if (msg?.kind === 'pageFiles') { sendResponse(pageFiles(document.documentElement.innerHTML, location.href)); return false; }
     if (msg?.kind === 'mainVideo') { sendResponse(mainVideo(msg as { play?: boolean; src?: string })); return false; }
     if (msg?.kind === 'previews') { sendResponse(previews()); return false; }
     if (msg?.kind === 'startPicking') { sendResponse({ ok: true, count: startPicking() }); return false; }
