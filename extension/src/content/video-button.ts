@@ -5,7 +5,7 @@ import { getLanguage, isRtl, t } from '../shared/i18n';
  * Clicking it lists qualities: app-resolved formats (probeVideo) on known
  * video sites, sniffed streams elsewhere.
  */
-import { sendInternal } from '../shared/api';
+import { askTwice, outdated, sendInternal, whyUnanswered } from '../shared/api';
 import { type ButtonSpot, areaOn, clampToViewport, placeAt, sameSpot, spotAt } from '../shared/button-position';
 import { icons, prismMark } from '../shared/icons';
 import { type ElementSource, elementSources, linkedinCommentaryPath, linkedinPostPath, postUrl, qualityOfSize } from '../shared/media';
@@ -561,6 +561,8 @@ export class VideoButton {
   };
 
   private hitTest(): void {
+    // The new extension has put its own button on this page (see `reconnect.ts`): this one goes.
+    if (outdated() && !this.menuOpen) return this.setEnabled(false);
     if (!this.enabled || this.fullscreen.active || this.menuOpen || this.overUi || this.dragging) return;
     const x = this.lastX;
     const y = this.lastY;
@@ -866,27 +868,29 @@ export class VideoButton {
     }
     // Refresh on each click so a menu opened before playback cannot hide a new stream.
     const kept = this.probes.get(ctx.key);
-    const res = !quick && kept && Date.now() - kept.at < 600_000 ? kept.res : await sendInternal<VideoOptionsResult>({
+    const res = !quick && kept && Date.now() - kept.at < 600_000 ? kept.res : await askTwice<VideoOptionsResult>({
       kind: 'videoOptions', pageUrl: ctx.pageUrl, title: ctx.title,
       sources: ctx.sources, postUrl: ctx.postUrl, quick, quickSrc,
     });
-    if (res?.source === 'probe' && res.options.length && res !== kept?.res) this.probes.set(ctx.key, { at: Date.now(), res });
+    if (res?.source === 'probe' && res.options?.length && res !== kept?.res) this.probes.set(ctx.key, { at: Date.now(), res });
     if (session !== this.menuSession) return;
     if (ctx.key !== this.context().key) return this.closeMenu();
     const pick = res?.options?.[0];
-    if (quickSrc && player === this.current && res?.options.length === 1 && pick &&
+    if (quickSrc && player === this.current && res?.options?.length === 1 && pick &&
         pick.group === 'element' && res.matchedSource === quickSrc && player.currentSrc === quickSrc) {
       return this.choose(pick, ctx.title, ctx.key);
     }
-    const preferred = quick && player === this.current ? res?.options.find((o) => o.id === res.pickId) : undefined;
+    const preferred = quick && player === this.current ? res?.options?.find((o) => o.id === res.pickId) : undefined;
     if (res && preferred) return this.choose(preferred, titleOf(res, ctx.title), ctx.key, preferred.formatId ? res.pageUrl : undefined);
     this.renderMenu(ctx.title, ctx.key, res);
   }
 
   private renderMenu(title: string, key: string, res: VideoOptionsResult | undefined): void {
     const head = `<div class="head">${prismMark(16)}<span class="t">${esc(titleOf(res, title))}</span><span class="src">${res?.source === 'probe' ? 'Prism' : t('detected')}</span></div>`;
-    if (!res) {
-      this.menu.innerHTML = `${head}<div class="note">${t('overlayRestarting')}</div>`;
+    if (!res?.options) {
+      // An answer without options is an error the background met; none at all: the browser says why.
+      const why = res ? (res as { error?: string }).error : outdated() ? undefined : whyUnanswered();
+      this.menu.innerHTML = `${head}<div class="note">${t(outdated() ? 'overlayOutdated' : 'overlayRestarting')}${why ? `<br><small>${esc(why.slice(0, 200))}</small>` : ''}</div>`;
       return;
     }
     const own = res.options.some((o) => o.group === 'element');

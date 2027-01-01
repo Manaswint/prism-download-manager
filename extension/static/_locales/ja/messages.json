@@ -304,6 +304,9 @@
   "detected": {
     "message": "検出済み"
   },
+  "overlayOutdated": {
+    "message": "Prism 拡張機能が更新されました。このページを再読み込みしてから、もう一度お試しください。"
+  },
   "overlayRestarting": {
     "message": "Prism 拡張機能が再起動しています。しばらくしてからやり直してください。"
   },

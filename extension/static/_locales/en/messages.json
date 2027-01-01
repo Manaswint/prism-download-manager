@@ -304,6 +304,9 @@
   "detected": {
     "message": "Detected"
   },
+  "overlayOutdated": {
+    "message": "Prism's extension was updated. Refresh this page, then try again."
+  },
   "overlayRestarting": {
     "message": "Prism extension is restarting — try again in a moment."
   },

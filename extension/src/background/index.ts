@@ -26,6 +26,7 @@ import { downloadPlayingVideo, initShortcut } from './shortcut';
 import { initAlerts } from './alerts';
 import { ownedPages, spaceMissing } from './picked';
 import { tabPreviews } from './previews';
+import { reconnectTabs } from './reconnect';
 import { visiting } from './visit';
 import { assistJobs, cancelAssist, easeAssist, enqueuePages, initAssistQueue, onAssistChanged, pauseAssist, pickedPages, retryAssist, runQueue } from './assist-queue';
 import { forgetAll, sentAt } from './memory';
@@ -57,7 +58,10 @@ onTabMediaChanged((tabId) => {
   api.runtime.sendMessage({ kind: 'mediaChanged', tabId }).catch(() => {});
 });
 if (IS_FIREFOX) initFirefoxCapture();
-else initChromiumCapture();
+else {
+  initChromiumCapture();
+  void reconnectTabs().catch((e: Error) => console.debug('[prism] open tabs:', e.message));
+}
 initMenus();
 initShortcut();
 initAssistQueue(sendPickedPage);
